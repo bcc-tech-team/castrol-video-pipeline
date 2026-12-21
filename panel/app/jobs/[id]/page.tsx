@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { db, queryDeadline } from "@/lib/db";
 import { Problem } from "../../problem";
 import { pill, secs, ts } from "@/lib/format";
+import { languageName } from "@/lib/language";
 import { failureText } from "@/lib/reasons";
 import { PageHead } from "../../ui";
 
@@ -76,6 +77,7 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
             <Row label="WhatsApp number" value={j.whatsapp_number ?? "—"} mono />
             <Row label="Contact number on card" value={j.card_phone_e164 ?? "—"} mono />
             <Row label="Address" value={j.address_raw ?? "—"} />
+            <Row label="Language" value={languageName(j.language)} />
             <Row label="Video length" value={secs(j.video_seconds)} />
             <Row label="Received (IST)" value={ts(j.created_at)} />
           </tbody>

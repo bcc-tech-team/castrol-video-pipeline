@@ -379,8 +379,7 @@ is downloaded once at intake straight to S3, which is the system of record
 ## 8. Data model
 
 **Implemented in** [`supabase/migrations/`](../supabase/migrations/) — forward-only
-numbered SQL, applied in order, **0001–0015 applied**; `0016` (§14) is
-written and not yet applied. The DDL is the source of
+numbered SQL, applied in order, **0001–0017 applied**. The DDL is the source of
 truth and carries the reasoning as column comments; what follows is the map.
 
 | Table / view | Holds | Added by |
@@ -398,7 +397,7 @@ truth and carries the reasoning as column comments; what follows is the map.
 | `job_events` | the durable timeline, credential-scrubbed | `0004` |
 | `job_reports` | client review notes — the admin panel's only write | `0005` |
 | `job_costs` (view) | per-video spend, **net of refunds**, with `refunded_usd` beside it | `0004`, `0013` |
-| `job_usage` / `daily_usage` (views) | what the panel reads: DURATION only, no cost or vendor column to leak. `video_seconds` is the RENDER length, ceiled per row | `0007`, `0008`, `0010`, `0014` |
+| `job_usage` / `daily_usage` (views) | what the panel reads: DURATION only, no cost or vendor column to leak. `video_seconds` is the RENDER length, ceiled per row; `language` is the code the video speaks | `0007`, `0008`, `0010`, `0014`, `0017` |
 
 Three shapes worth stating because collapsing them looks like a cleanup:
 

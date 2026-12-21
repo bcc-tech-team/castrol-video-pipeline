@@ -506,22 +506,43 @@ page query itself, so it costs no extra round trip.
   whole table, so that read is bounded by the page, and counts **untriaged**
   across ALL failures with an anti-join (`.is("job_reports", null)` on an empty
   embed) — one exact COUNT however many pages there are.
-- **The Jobs heading's totals come from a SQL function, `job_usage_totals`**
-  ([`0015`](supabase/migrations/0015_job_usage_totals.sql)) — jobs, delivered and
-  seconds of video, exact across every page for the current window and search.
+- **The Jobs heading's totals come from a SQL function, `job_usage_by_language`**
+  ([`0017`](supabase/migrations/0017_job_usage_language.sql), replacing
+  `job_usage_totals` from `0015`, which only the previous deploy still calls) —
+  jobs, delivered and seconds of video, exact across every page for the current window and search.
   PostgREST aggregates are disabled on this project (`PGRST123`), and a sum over
   the visible page would read as a total while being one page's worth. Not
   `db-aggregates-enabled` instead: that opens sum/avg over every exposed table to
   any caller, a project-wide surface for one heading. EXECUTE is revoked from
   `anon`/`authenticated`. **The function restates the page's date window and
-  search in SQL — change one, change both.** Verified equal to the table's own
-  query path for all five ranges and both kinds of search, 1.9ms over all rows.
-  If the panel ships before the migration is applied, the call returns
-  `PGRST202` and the heading simply omits the totals instead of erroring.
+  search in SQL — change one, change both.**
 - **Submissions discovers its columns per page**, so a field present only in
   rows on a later page is not a column on page 1 — those rows did not carry it.
 - Under 520px the numbered row gives way to "Page N of M", because Previous,
   seven numbers and Next do not fit in 343px and wrapping orphaned Next.
+
+**The Language column reads `jobs.language`, never the client's raw field.**
+Added 2026-12-21 on Jobs and the job page, through `job_usage.language`
+([`0017`](supabase/migrations/0017_job_usage_language.sql)). The export's own
+`language` is blank on almost every row, including rows whose video is Telugu
+or Bengali, so the Submissions page's `language` column cannot answer which
+language a video is in. The view returns the code and
+[`lib/language.ts`](panel/lib/language.ts) turns it into a name through `Intl`,
+so a new language needs no panel change. 0017 was applied on 2026-12-21,
+before the panel that reads it: a missing column or function is an error on the
+Jobs page, so a fresh database needs it first.
+
+**Jobs filters by language with chips (`?lang=te`), each showing its count.**
+The chips are the languages with jobs in the current window and search, from
+`job_usage_by_language` (0017), which deliberately ignores the chosen language:
+a chip says what clicking it would list. **The heading's delivered and duration
+come from the same call** - the chosen language's row, or the sum - so the
+filter added no round trip and about 0.5ms (12.8ms against 12.2ms over 1,474
+jobs). A page filtered to one language is ~5ms, so there is no index on
+`jobs.language`. The function restates the page's window and search: change one,
+change both. Every filter url is built by
+[`lib/filter-href.ts`](panel/lib/filter-href.ts), so one filter cannot drop
+another, and `lang` is in the Suspense key like the rest.
 
 **`<main>` is full width, and the cap it used to carry moved to the prose.**
 Changed 2026-10-19. `max-width: 1400px` left a band of dead ground down the
@@ -606,7 +627,7 @@ boundary, because awaiting the whole query first means one slow read holds up
 the entire response — which on a client-side navigation is indistinguishable
 from a broken app: the URL changes, the chip spinner turns, nothing arrives.
 
-That boundary is **keyed on `range:q`** and the key is load-bearing. A `<Link>`
+That boundary is **keyed on `range:lang:q:page`** and the key is load-bearing. A `<Link>`
 that alters only the query string re-renders the SAME route segment, so
 `loading.tsx` never mounts and no skeleton appears on a filter change; changing
 the key makes React show the fallback. The fallback renders the REAL `Filters`,
@@ -763,7 +784,7 @@ keyed on the file's name so a re-run cannot claim a second apply. It did not
 always: 0001–0003 were registered by the Supabase tooling and 0004–0005 were
 not, and a HALF-populated ledger is worse than none, because `supabase db push`
 reads it and would treat applied migrations as pending. Both were backfilled;
-0001–0015 are now applied and registered.
+0001–0017 are now applied and registered.
 
 ### AWS
 
@@ -1460,7 +1481,7 @@ a deploy. The review gate that removes is real — see the Docker / CI section.
 **The pipeline runs end to end under the orchestrator** against real Supabase,
 real S3 and the real CDN. All eight stages are implemented in
 `stages/real.py`; `USE_STUB_STAGES=true` still swaps in deterministic fakes to
-exercise the DAG without spending. Migrations 0001–0015 are applied.
+exercise the DAG without spending. Migrations 0001–0017 are applied.
 
 Verified on a real job: seed → prep → composite → checks → publish → deliver,
 with the delivered CDN URL returning 200. The three paid stages are the same

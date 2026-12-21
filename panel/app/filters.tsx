@@ -1,9 +1,14 @@
 import Link from "next/link";
 import { LinkPending } from "./pending";
 import { SearchForm } from "./search-form";
+import { filterHref } from "@/lib/filter-href";
+import { num } from "@/lib/format";
+import { languageName } from "@/lib/language";
 import { RANGES, type RangeKey } from "@/lib/range";
 
-// Search and date range.
+export type LanguageCount = { language: string; jobs: number };
+
+// Search, date range and language.
 //
 // The state lives in the URL, which means a filtered view can be bookmarked,
 // shared in a message, and reloaded without going stale. The search box is a
@@ -31,14 +36,27 @@ export function Filters({
   action,
   q,
   range,
+  lang,
+  languages,
 }: {
   action: string;
   q: string;
   range: RangeKey;
+  lang: string;
+  /** Jobs per language in this window and search. Absent while loading. */
+  languages?: LanguageCount[];
 }) {
+  // The chosen language always has a chip, even with no jobs in this window:
+  // otherwise the filter is on with nothing on screen saying so.
+  const chips: { language: string; jobs?: number }[] = [...(languages ?? [])];
+  if (lang && !chips.some((c) => c.language === lang)) {
+    chips.push({ language: lang, jobs: languages ? 0 : undefined });
+  }
+  const all = languages?.reduce((sum, c) => sum + c.jobs, 0);
+
   return (
     <div className="filters">
-      <SearchForm action={action} q={q} range={range} />
+      <SearchForm action={action} q={q} range={range} lang={lang} />
 
       <nav className="ranges" aria-label="Date range">
         {(Object.keys(RANGES) as RangeKey[]).map((key) => (
@@ -47,9 +65,26 @@ export function Filters({
             className="range"
             prefetch={false}
             aria-current={key === range ? "true" : undefined}
-            href={`${action}?range=${key}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
+            href={filterHref(action, { range: key, q, lang })}
           >
             <LinkPending>{RANGES[key]}</LinkPending>
+          </Link>
+        ))}
+      </nav>
+
+      <nav className="ranges languages" aria-label="Language">
+        {[{ language: "", jobs: all }, ...chips].map((c) => (
+          <Link
+            key={c.language}
+            className="range"
+            prefetch={false}
+            aria-current={c.language === lang ? "true" : undefined}
+            href={filterHref(action, { range, q, lang: c.language })}
+          >
+            <LinkPending>
+              {c.language ? languageName(c.language) : "All languages"}
+              {c.jobs === undefined ? null : <span className="count">{num(c.jobs)}</span>}
+            </LinkPending>
           </Link>
         ))}
       </nav>

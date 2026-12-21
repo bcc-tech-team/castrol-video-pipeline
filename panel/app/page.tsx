@@ -1,12 +1,14 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Filters } from "./filters";
+import { Filters, type LanguageCount } from "./filters";
 import { PageHead } from "./ui";
 import { Problem } from "./problem";
 import { Pager, PastEnd } from "./pager";
 import { Bar, Loading, SkeletonRows } from "./skeleton";
 import { db, queryDeadline } from "@/lib/db";
 import { duration, num, pill, secs, ts } from "@/lib/format";
+import { filterParams, type JobFilters } from "@/lib/filter-href";
+import { languageName, parseLang } from "@/lib/language";
 import { isPastEnd, pageBounds, pageCount, parsePage } from "@/lib/paging";
 import { bounds, isRange, type RangeKey } from "@/lib/range";
 
@@ -28,18 +30,22 @@ export const dynamic = "force-dynamic";
 export default async function Jobs({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; range?: string; page?: string }>;
+  searchParams: Promise<{ q?: string; range?: string; lang?: string; page?: string }>;
 }) {
   const params = await searchParams;
   const q = (params.q ?? "").trim();
   const range: RangeKey = isRange(params.range) ? params.range : "7d";
+  const lang = parseLang(params.lang);
   const page = parsePage(params.page);
 
-  // `page` is in the key for the same reason range and q are: without it,
+  // `page` is in the key for the same reason the filters are: without it,
   // paging is a same-segment navigation and the skeleton never shows.
   return (
-    <Suspense key={`${range}:${q}:${page}`} fallback={<JobsPending q={q} range={range} />}>
-      <JobsTable q={q} range={range} page={page} />
+    <Suspense
+      key={`${range}:${lang}:${q}:${page}`}
+      fallback={<JobsPending q={q} range={range} lang={lang} />}
+    >
+      <JobsTable q={q} range={range} lang={lang} page={page} />
     </Suspense>
   );
 }
@@ -52,24 +58,26 @@ export default async function Jobs({
  * the range you just picked stops looking selected. Only the heading's count
  * and the rows are unknown, so only those are bars.
  */
-function JobsPending({ q, range }: { q: string; range: RangeKey }) {
+function JobsPending({ q, range, lang }: JobFilters) {
   return (
     <Loading>
       {/* .sheet here too, so the skeleton occupies the same box the table will
           and the page does not jump when it arrives. */}
       <div className="sheet">
         <PageHead title="Jobs" meta={<Bar width="220px" />} />
-        <Filters action="/" q={q} range={range} />
-        <SkeletonRows cols={8} />
+        <Filters action="/" q={q} range={range} lang={lang} />
+        <SkeletonRows cols={9} />
       </div>
     </Loading>
   );
 }
 
+type LanguageTotals = LanguageCount & { delivered: number; seconds: number | string };
+
 // Reads job_usage (migration 0007), not `jobs` joined to anything. That view
 // carries no cost, vendor, model or stage column, so nothing on this page can
 // grow one by accident.
-async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page: number }) {
+async function JobsTable({ q, range, lang, page }: JobFilters & { page: number }) {
   const span = bounds(range);
 
   // Both identifiers, one box. The mechanic ID is what the client's own system
@@ -88,11 +96,12 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
     .from("job_usage")
     .select(
       "job_id, status, created_at, failure_reason, mechanic_id, " +
-        "whatsapp_number, user_name, workshop_name, video_seconds, video_url",
+        "whatsapp_number, user_name, workshop_name, language, video_seconds, video_url",
       { count: "exact" },
     );
   if (span.from) rowsQuery = rowsQuery.gte("created_at", span.from);
   if (span.to) rowsQuery = rowsQuery.lt("created_at", span.to);
+  if (lang) rowsQuery = rowsQuery.eq("language", lang);
   if (term) {
     rowsQuery = rowsQuery.or(`mechanic_id.ilike.%${term}%,whatsapp_number.ilike.%${term}%`);
   }
@@ -106,14 +115,17 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
   // page at ~10k rows extrapolates to ~60ms - the view's per-row subqueries
   // also run for every row an OFFSET skips, at ~5us each.
   //
-  // And the heading's totals - jobs, delivered, seconds of video - exact across
-  // EVERY page, from `job_usage_totals` (migration 0015). A sum over the rows
-  // on screen would read as a total while being one page's worth, and
-  // PostgREST aggregates are off on this project, so the sum is done in SQL.
-  // That function restates the window and search above in SQL, so the two MUST
-  // stay in step: it was verified against this exact query path for every range
-  // and for both kinds of search when it was written. Change one, change both.
-  const [rowsQ, totalsQ] = await Promise.all([
+  // And jobs, delivered and seconds of video PER LANGUAGE, exact across every
+  // page, from `job_usage_by_language` (migration 0017). The chips print their
+  // own row; the heading is the chosen row, or the sum of them. One call for
+  // both, so the filter added no round trip. A sum over the rows on screen
+  // would read as a total while being one page's worth, and PostgREST
+  // aggregates are off on this project, so the sum is done in SQL.
+  //
+  // That function restates the window and search above, so the two MUST stay in
+  // step. It is not given the language: a chip says what clicking it would
+  // list, whichever one is picked now.
+  const [rowsQ, languagesQ] = await Promise.all([
     rowsQuery
       // Oldest first, asked for 2026-10-19. The client reads this as a batch
       // running forward, so page 1 is where the batch started and Next walks
@@ -134,40 +146,45 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
       // Without this the fetch has no deadline and a stalled read waits forever.
       .abortSignal(queryDeadline()),
     db
-      .rpc("job_usage_totals", {
+      .rpc("job_usage_by_language", {
         p_from: span.from ?? null,
         p_to: span.to ?? null,
         p_q: term || null,
       })
-      .abortSignal(queryDeadline())
-      .single(),
+      .abortSignal(queryDeadline()),
   ]);
 
-  const params: Record<string, string> = { range };
-  if (q) params.q = q;
+  if (languagesQ.error) return <Problem what="languages" message={languagesQ.error.message} />;
+
+  const languages = (languagesQ.data ?? []) as LanguageTotals[];
+  const totals = { delivered: 0, seconds: 0 };
+  for (const l of languages) {
+    if (lang && l.language !== lang) continue;
+    totals.delivered += Number(l.delivered);
+    totals.seconds += Number(l.seconds);
+  }
+
+  const params = filterParams({ range, q, lang });
+  const filters = (
+    <Filters
+      action="/"
+      q={q}
+      range={range}
+      lang={lang}
+      languages={languages}
+    />
+  );
 
   if (isPastEnd(rowsQ.error)) {
     return (
       <>
         <PageHead title="Jobs" />
-        <Filters action="/" q={q} range={range} />
+        {filters}
         <PastEnd path="/" params={params} />
       </>
     );
   }
   if (rowsQ.error) return <Problem what="jobs" message={rowsQ.error.message} />;
-
-  // PGRST202 is "no such function" - the panel deployed before migration 0015
-  // was applied. That degrades to a heading without the totals rather than to
-  // an error page, so the deploy order cannot take the Jobs table down with it.
-  // Any other failure of the totals is a real one and says so.
-  const totalsMissing = totalsQ.error?.code === "PGRST202";
-  if (totalsQ.error && !totalsMissing) {
-    return <Problem what="job totals" message={totalsQ.error.message} />;
-  }
-  const totals = totalsMissing
-    ? null
-    : (totalsQ.data as { jobs: number; delivered: number; seconds: number | string });
 
   const rows = rowsQ.data ?? [];
   const total = rowsQ.count ?? rows.length;
@@ -182,14 +199,10 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
         meta={
           <>
             {num(total)} {total === 1 ? "job" : "jobs"}
-            {totals ? (
-              <>
-                <Sep />
-                {num(Number(totals.delivered))} delivered
-                <Sep />
-                {duration(totals.seconds)} of video
-              </>
-            ) : null}
+            <Sep />
+            {num(totals.delivered)} delivered
+            <Sep />
+            {duration(totals.seconds)} of video
             {pages > 1 ? (
               <>
                 <Sep />
@@ -200,11 +213,13 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
         }
       />
 
-      <Filters action="/" q={q} range={range} />
+      {filters}
 
       {!rows.length ? (
         <p className="empty">
-          {q ? `Nothing matches “${q}” in this period.` : "No jobs in this period."}
+          {q
+            ? `Nothing matches “${q}”${lang ? ` in ${languageName(lang)}` : ""} in this period.`
+            : `No ${lang ? `${languageName(lang)} ` : ""}jobs in this period.`}
         </p>
       ) : (
         <div
@@ -216,7 +231,7 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
           <table>
             <caption className="visually-hidden">
               Jobs, oldest first. Columns: mechanic ID, WhatsApp number,
-              mechanic, workshop, status, duration, created, video.
+              mechanic, workshop, language, status, duration, created, video.
             </caption>
             <thead>
               <tr>
@@ -224,6 +239,7 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
                 <th scope="col">WhatsApp</th>
                 <th scope="col">Mechanic</th>
                 <th scope="col">Workshop</th>
+                <th scope="col">Language</th>
                 <th scope="col">Status</th>
                 <th scope="col" className="num">Duration</th>
                 <th scope="col">Created (IST)</th>
@@ -241,6 +257,7 @@ async function JobsTable({ q, range, page }: { q: string; range: RangeKey; page:
                   <td className="mono">{j.whatsapp_number ?? "—"}</td>
                   <td>{j.user_name ?? "—"}</td>
                   <td className="dim">{j.workshop_name ?? "—"}</td>
+                  <td>{languageName(j.language)}</td>
                   <td>
                     <span className={pill(j.status)}>{j.status}</span>
                   </td>
