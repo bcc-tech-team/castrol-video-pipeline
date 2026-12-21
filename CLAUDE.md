@@ -283,7 +283,9 @@ uv run castrol report
 → [`panel/`](panel/). Next.js, **live** at
 <https://castrol-pipeline-admin-panel.vercel.app> — Vercel scope `castroinfra`,
 Root Directory `panel`. Deployed and verified 2026-09-09; the how and the
-reasoning are in [`panel/DEPLOY.md`](panel/DEPLOY.md).
+reasoning are in [`panel/DEPLOY.md`](panel/DEPLOY.md). **A merge does not deploy
+it** (since 2026-11-19): run the CLI deploy in
+[`panel/DEPLOY.md`](panel/DEPLOY.md#after-it-is-live) after merging panel changes.
 Reads the pipeline's tables directly; the one thing it writes is `job_reports`.
 
 **It is a CLIENT-facing surface, not our operations console.** It must never

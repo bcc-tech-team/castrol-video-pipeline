@@ -139,7 +139,29 @@ serving a flow nobody uses.
 
 ## After it is live
 
-Every push to `main` redeploys Production; every PR gets a preview URL.
+**Merging does NOT deploy the panel.** It did until 2026-11-19, when the repo
+moved to the `bcc-tech-team` organisation: Vercel's Hobby plan does not connect
+to an organisation's private repo. Nothing errors - the site just stays on the
+old build. Deploy by hand after merging a change under `panel/`.
+
+The panel's Vercel login is kept in its own folder, beside whatever account the
+CLI normally uses. Once per machine:
+
+```powershell
+npx vercel login --global-config "$HOME\.vercel-castrol"
+```
+
+Then, in Git Bash from the repo, deploy a CLEAN copy of `main`. Never deploy the
+working folder: it uploads whatever is lying in it, client spreadsheets included.
+
+```bash
+git fetch origin main && D="$(mktemp -d)" && git archive origin/main panel | tar -x -C "$D" && cd "$D"
+npx vercel link --yes --project castrol-pipeline-admin-panel --scope castroinfra --global-config "$HOME/.vercel-castrol"
+rm -f .env.local   # link downloads one; it must not be uploaded
+npx vercel deploy --prod --yes --scope castroinfra --global-config "$HOME/.vercel-castrol"
+```
+
+A migration the panel reads goes in BEFORE the deploy.
 
 Preview deployments are covered by Vercel's own Deployment Protection, and
 production is not — production is protected by the panel's login and the
