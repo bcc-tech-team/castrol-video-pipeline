@@ -572,6 +572,10 @@ a.range[aria-current="true"] {
   border-color: var(--accent);
   background: var(--accent);
 }
+/* Its own line under the search and dates, so a new language never pushes the
+   date chips around. */
+.ranges.languages { flex-basis: 100%; margin-left: 0; }
+.range .count { margin-left: 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
 a.btn { text-decoration: none; display: inline-block; }
 
 /* ---- pager -----------------------------------------------------------------

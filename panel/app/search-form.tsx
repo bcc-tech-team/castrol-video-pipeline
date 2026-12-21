@@ -21,7 +21,7 @@
 //
 // router.push puts it on the same path the range chips take, so the Suspense
 // key changes and the skeleton appears at once. The native form is left intact
-// underneath - method, action and the hidden range field - so with JavaScript
+// underneath - method, action and the hidden filter fields - so with JavaScript
 // off or still loading, submitting it is the old full navigation rather than a
 // dead button.
 
@@ -29,16 +29,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { LinkPending } from "./pending";
+import { filterHref } from "@/lib/filter-href";
 import type { RangeKey } from "@/lib/range";
 
 export function SearchForm({
   action,
   q,
   range,
+  lang,
 }: {
   action: string;
   q: string;
   range: RangeKey;
+  lang: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -52,16 +55,14 @@ export function SearchForm({
         const entered = new FormData(e.currentTarget).get("q");
         const term = typeof entered === "string" ? entered.trim() : "";
 
-        // The range survives a search; `page` deliberately does not. A new
-        // search has its own result set, and keeping page=7 would land on a
-        // page past the end of it.
-        const params = new URLSearchParams({ range });
-        if (term) params.set("q", term);
-
-        startTransition(() => router.push(`${action}?${params}`));
+        // The range and language survive a search; `page` deliberately does
+        // not. A new search has its own result set, and keeping page=7 would
+        // land on a page past the end of it.
+        startTransition(() => router.push(filterHref(action, { range, q: term, lang })));
       }}
     >
       <input type="hidden" name="range" value={range} />
+      {lang && <input type="hidden" name="lang" value={lang} />}
       <div className="field">
         <label htmlFor="q">Search</label>
         <input
@@ -86,7 +87,7 @@ export function SearchForm({
         </span>
       )}
       {q && (
-        <Link className="btn" prefetch={false} href={`${action}?range=${range}`}>
+        <Link className="btn" prefetch={false} href={filterHref(action, { range, q: "", lang })}>
           <LinkPending>Clear</LinkPending>
         </Link>
       )}

@@ -446,6 +446,9 @@ Every path is real. If you are hunting for where something happens, start here.
 | [`0012_raise_the_call_caps_to_match.sql`](supabase/migrations/0012_raise_the_call_caps_to_match.sql) | `daily_call_cap` → 5000 / 40000 / 25000, so the cost cap is what binds |
 | [`0013_refunded_runs.sql`](supabase/migrations/0013_refunded_runs.sql) | `stage_runs.refunded`; `job_costs` counts what was billed, not what was reserved |
 | [`0014_ceil_the_billed_second.sql`](supabase/migrations/0014_ceil_the_billed_second.sql) | `video_seconds` **ceiled per render**, so `daily_usage` sums already-billed integers |
+| [`0015_job_usage_totals.sql`](supabase/migrations/0015_job_usage_totals.sql) | `job_usage_totals()` — the Jobs heading's exact totals across every page |
+| [`0016_spoken_language.sql`](supabase/migrations/0016_spoken_language.sql) | `jobs.language` and `submissions.language` — which language the voice speaks |
+| [`0017_job_usage_language.sql`](supabase/migrations/0017_job_usage_language.sql) | `language` on `job_usage`, and `job_usage_by_language()` — the counts behind the panel's language filter and Jobs heading |
 | [`infra/s3-lifecycle.json`](infra/s3-lifecycle.json) | what expires and when — the 180-day delivery rule |
 | [`infra/README.md`](infra/README.md) | the AWS commands you run by hand, and why the IAM user cannot |
 | [`.env.example`](.env.example) | every variable, documented |
@@ -553,7 +556,7 @@ the two disagreeing on *cost* is just refunds, and expected.
 The pipeline runs end to end under the orchestrator against real Supabase, real
 S3 and the real CDN. Every stage is implemented; `USE_STUB_STAGES=true` still
 swaps in deterministic fakes to exercise the DAG without spending. Migrations
-0001–0014 are applied.
+0001–0017 are applied.
 
 Verified: seed → prep → composite → checks → publish → deliver on a real job,
 with the delivered CDN URL returning 200. The three paid stages are the same
