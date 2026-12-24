@@ -145,6 +145,35 @@ class TestTheFaceIsRenderedAsAPhotograph:
             assert verb not in lowered, f"{verb!r} reads as a second change"
 
 
+class TestTheHeadIsSizedFromThePlate:
+    """v4, 2026-12-23. Selfies put an oversized head on the plate's body.
+
+    The prompt asked for the mechanic's own "proportions", and a close-up is
+    the one photo those cannot be read off. The photo says what he looks like;
+    the first image says how large his head is.
+    """
+
+    def test_proportions_are_not_carried_over_from_the_photo(self):
+        for flag in (True, False):
+            prompt = vendors.image_prompt(with_uniform_ref=flag)
+            assert "body build, proportions" not in prompt
+
+    def test_head_size_comes_from_the_first_image(self):
+        for flag in (True, False):
+            prompt = vendors.image_prompt(with_uniform_ref=flag)
+            assert "same head size and position" in prompt
+            assert "Take the size of his head from the first image" in prompt
+            assert "Do not enlarge the head" in prompt
+
+    def test_it_sits_inside_the_one_change(self):
+        prompt = vendors.image_prompt(with_uniform_ref=True)
+        assert (
+            prompt.index("Make EXACTLY ONE change")
+            < prompt.index("Take the size of his head")
+            < prompt.index("Do not reframe")
+        )
+
+
 class TestVersionGatesTheRewrite:
     def test_the_prompt_version_was_bumped(self):
         """This prompt is hashed by VERSION, not by its own text (unlike
@@ -153,7 +182,7 @@ class TestVersionGatesTheRewrite:
         nothing while the code says otherwise."""
         from castrol_pipeline.config import Settings
 
-        assert Settings().image_prompt_version == "v3"
+        assert Settings().image_prompt_version == "v4"
 
 
 class TestSubmitOrdering:

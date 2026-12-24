@@ -1570,7 +1570,13 @@ That was **v2**. Unlike the avatar prompt (invariant 30) this one is hashed by
 VERSION, so it must be bumped by hand or open jobs skip stage B and ship the
 old inventory.
 
-**`image_prompt_version` is now v3 (2026-09-16), for naturalness on faces.**
+**`image_prompt_version` is now v4 (2026-12-23): head size comes from the
+plate.** v3 asked for the mechanic's own "proportions", and a close-up selfie is
+the one photo those cannot be read off, so some came back with a large head on
+a small body. The photo now says what he looks like and the first image says how
+large his head is. Do not put "proportions" back in the carry-over list.
+
+**v3 (2026-09-16) was for naturalness on faces.**
 The preserve clause said "carry over their facial hair", and that is what made
 the gap easy to miss: naming a feature tells the model the feature is there,
 not that its STRUCTURE has to be read off the reference. Given only the noun, a
