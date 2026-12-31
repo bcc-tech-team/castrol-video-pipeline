@@ -1,10 +1,10 @@
 """Mock paid stages for the rehearsal: `STAGE_MODE=mock`.
 
 Stub mode fakes all eight stages. This fakes only the three that cost money -
-audio, image, video - and leaves prep, composite, checks, publish and deliver
-REAL. That is the point of a rehearsal: the client's real export, their real
-names and addresses on the real card, real ffmpeg, a real CDN upload - and no
-provider call, so no spend.
+audio, image, video - and leaves prep (bar its spelling call), composite,
+checks, publish and deliver REAL. That is the point of a rehearsal: the
+client's real export, their real names and addresses on the real card, real
+ffmpeg, a real CDN upload - and no provider call, so no spend.
 
 Each mock subclasses the real stage and keeps its `input_hash`, so scheduling,
 idempotency and the DAG behave exactly as they will in production. Only `run`
@@ -46,12 +46,14 @@ from ..common.errors import (
 from ..common.events import record_event
 from ..common.s3 import get_storage, job_key
 from ..config import get_settings
+from ..prep.script import Language
 from . import media
 from .base import AssetKind, AsyncSubmission, JobContext, PipelineStage, StageResult
 from .real import (
     REAL_STAGES,
     AudioStage,
     ImageStage,
+    PrepStage,
     VideoStage,
     _plate_row,
     _spoken_text,
@@ -383,8 +385,19 @@ class MockImage(ImageStage):
         )
 
 
+class MockPrep(PrepStage):
+    """The real prep, minus its one paid call: the names stay in English."""
+
+    def _spell(self, ctx: JobContext, lang: Language, slots: dict[str, str]) -> dict[str, str]:
+        return slots
+
+
 class MockVideo(VideoStage):
     """The edited frame held still over the audio, at the tier's real size."""
+
+    def _refused(self, ctx: JobContext) -> bool:
+        """An injected refusal is the main model's; the backup takes the job."""
+        return self._model(ctx) == get_settings().video_model_id
 
     def run(self, ctx: JobContext) -> AsyncSubmission:
         s = get_settings()
@@ -398,15 +411,17 @@ class MockVideo(VideoStage):
             raise VendorOutOfCredits("[mock] video provider 402: Credits insufficient")
         seconds = Decimal(str(duration_ms)) / 1000
         billed = Decimal(math.ceil(seconds))
+        model_id = self._model(ctx)
         task_id = _task_id(self.name, ctx)
         record_event("video.submitted", job_id=ctx.job_id, stage=str(self.name),
-                     mock=True, vendor_task_id=task_id, billed_seconds=float(billed))
+                     mock=True, vendor_task_id=task_id, billed_seconds=float(billed),
+                     model_id=model_id, backup=model_id != s.video_model_id)
         return AsyncSubmission(
             vendor=MOCK_VENDOR,
             vendor_task_id=task_id,
-            model_id=f"mock:{s.video_model_id}",
-            params={**self._params(), "mock": True},
-            cost_usd=budget.video_cost_usd(float(seconds), pro=s.video_is_pro),
+            model_id=f"mock:{model_id}",
+            params={**self._params_for(ctx, model_id), "mock": True},
+            cost_usd=budget.video_cost_usd(float(seconds), model_id),
             billed_seconds=billed,
         )
 
@@ -427,7 +442,7 @@ class MockVideo(VideoStage):
             )
         if kind == "VENDOR_TIMEOUT" or _age_s(vendor_task_id) < s.mock_video_seconds:
             return None
-        if kind == "VENDOR_REJECTED":
+        if kind == "VENDOR_REJECTED" and self._refused(ctx):
             raise VendorRejected("[mock] video: provider rejected the render")
 
         # 720x1280 on standard, 1072x1920 on pro: what the real tiers return.
@@ -466,12 +481,13 @@ class MockVideo(VideoStage):
             width=width,
             height=height,
             vendor=MOCK_VENDOR,
-            model_id=f"mock:{s.video_model_id}",
+            model_id=f"mock:{self._model(ctx)}",
         )
 
 
 MOCK_STAGES: dict[PipelineStage, Any] = {
     **REAL_STAGES,
+    PipelineStage.PREP: MockPrep(),
     PipelineStage.AUDIO: MockAudio(),
     PipelineStage.IMAGE: MockImage(),
     PipelineStage.VIDEO: MockVideo(),

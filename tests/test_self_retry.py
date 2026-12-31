@@ -354,9 +354,9 @@ class TestVendorCredits:
         assert not VendorOutOfCredits("x").is_terminal
 
     @pytest.mark.parametrize(("data", "usd"), [
-        (2070, 10.0),
-        ({"credit": 207}, 1.0),
-        ({"balance": "414"}, 2.0),
+        (2000, 10.0),
+        ({"credit": 200}, 1.0),
+        ({"balance": "400"}, 2.0),
     ])
     def test_the_balance_is_read_in_usd(self, monkeypatch, data, usd):
         _client(monkeypatch, _Resp(200, {"code": 200, "msg": "success", "data": data}))

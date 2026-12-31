@@ -66,7 +66,8 @@ uv run python spikes/prototype.py --out spikes/out/run1 --only audio --script sp
 
 Steps are resumable via `spikes/out/<run>/_state.json`. To force a completed
 step to re-run, delete its key from that file. Never re-run the video step
-casually — it is $0.036 per second of output on standard, $0.072 on pro.
+casually — it is $0.05 per second of output. This script only drives the avatar
+model, which is the pipeline's BACKUP now (invariant 36).
 
 ### Pipeline
 
@@ -121,6 +122,22 @@ retired and a new one inserted. Free, runs nothing.
 
 ```bash
 uv run castrol register-plate --plate plates/plate_02.png --uniform u1_tshirt --background bg2_dark_sedan --uniform-ref uniform/u1_tshirt.png --approved-by "new artwork 2026-09-11 - Castrol-only chest, plain sleeves"
+```
+
+The clip one language's voice is copied from, 10-12s of WAV. Refuses to
+overwrite; bump `VOICE_SAMPLE_VERSION` to replace one. Free, runs nothing.
+
+```bash
+uv run castrol register-voice-sample --language te --file voice_te.wav
+```
+
+How the voice is told to say a name, workshop or place - show it, or correct it
+with `--say`. Later videos use the correction; `redo <ref> --stage prep` remakes
+a finished one. **Fix a swallowed word by splitting it into syllables with
+dashes** (invariant 36). → [`prep/spoken_forms.py`](src/castrol_pipeline/prep/spoken_forms.py)
+
+```bash
+uv run castrol spoken-form --language hi --kind workshop --text "Sharma Auto Garage" --say "शर्मा ऑटो गैराज"
 ```
 
 **One job, by any identifier** — job id, submission id, client row `id`,
@@ -755,11 +772,9 @@ curl -sS https://api.kie.ai/api/v1/chat/credit -H "Authorization: Bearer $KIE_AP
 ```
 
 The image gateway reports USD directly (1 credit = $0.10). The video gateway
-reports its own credits at roughly **207 per USD** — measured 2026-09-14, not
-inferred: a batch
-of nine standard renders totalling 250 billed output seconds consumed exactly
-1864 credits, which at $0.036/s is 7.456 credits per second. The older figure
-of 166 came from reading a refusal message and was wrong by a quarter.
+reports its own credits at **200 per USD**: it publishes the speaking model as
+"6 credits ($0.03)" a second. The avatar model costs ~10 credits a second since
+November 2026 (was ~7.5), read off `creditsConsumed` on real tasks 2026-12-23.
 
 ### Client export
 
@@ -786,7 +801,9 @@ keyed on the file's name so a re-run cannot claim a second apply. It did not
 always: 0001–0003 were registered by the Supabase tooling and 0004–0005 were
 not, and a HALF-populated ledger is worse than none, because `supabase db push`
 reads it and would treat applied migrations as pending. Both were backfilled;
-0001–0017 are now applied and registered.
+0001–0017 are applied and registered. **0018 must be applied before
+`VIDEO_MODEL_ID=muse/video-2-0` is set on the worker**: without it every prep
+fails on the missing table.
 
 ### AWS
 
@@ -832,6 +849,8 @@ rules, not application code.
 | **The script text** and spoken overrides | [`prep/script.py`](src/castrol_pipeline/prep/script.py) |
 | **The language registry** — one entry per spoken language | [`prep/script.py:LANGUAGES`](src/castrol_pipeline/prep/script.py) |
 | Phone, address, numerals for speech | [`prep/normalise.py`](src/castrol_pipeline/prep/normalise.py) |
+| Names, workshops, places in local script | [`prep/spoken_forms.py`](src/castrol_pipeline/prep/spoken_forms.py) |
+| Which model makes a job's video, and the backup | [`stages/real.py:VideoStage._model`](src/castrol_pipeline/stages/real.py) |
 | `outfit` + `background` → plate | [`prep/plates.py`](src/castrol_pipeline/prep/plates.py) |
 | Plate + uniform reference registration | [`seed.py:register_plate`](src/castrol_pipeline/seed.py) |
 | Export pull (**CSV, BOM**), validation, dedupe | [`intake/`](src/castrol_pipeline/intake/) |
@@ -870,8 +889,9 @@ Only name, workshop and location vary inside the script.
 
 **Adding a language is one `Language(...)` entry in
 [`prep/script.py:LANGUAGES`](src/castrol_pipeline/prep/script.py)** — code,
-aliases, `{version: template}`, `current`, `approved=False`, `tts_language` —
-then `uv run pytest`, whose registry tests cover a new entry without being
+aliases, `{version: template}`, `current`, `approved=False`, `tts_language`, and
+`local` (the script the video model speaks; leave it out and that language runs
+on the backup model) — plus a voice sample, then `uv run pytest`, whose registry tests cover a new entry without being
 edited. No migration (0016 checks the SHAPE of a code, never a list) and no
 config. When the client's copy arrives it goes in as a new version beside the
 placeholder, with `current` and `approved=True` moved to it. The two phone fields
@@ -904,17 +924,21 @@ use as one; the export's own `id` is.
 ## Cost
 
 ```
-standard   cost = $0.014 + seconds x $0.036        (25s ~ $0.91)
-pro        cost = $0.014 + seconds x $0.072        (25s ~ $1.81)
+speaking   cost = $0.04 + seconds x $0.03        (25s ~ $0.79)   muse, the main model
+standard   cost = $0.04 + seconds x $0.05        (25s ~ $1.29)   kling, the backup
 ```
 
+The $0.04 is the image ($0.014), the recorded voice (~$0.02) and at most one
+spelling request (~$0.005).
+
 Full tables in [`docs/COST_PER_VIDEO.md`](docs/COST_PER_VIDEO.md), including
-rupees at ₹100 = $1. The video step is ~96% of it and bills per output second,
+rupees at ₹100 = $1. The video step is ~95% of it and bills per output second,
 so runtime is the only lever worth pulling. The provider ceils to whole
 seconds, so 24.8s bills as 25s — negligible at a 25s script, a 100% overcharge on a 1s clip.
 
-**Standard tier, always. Pro is ruled out — decided 2026-10-06, final.** The
-pipeline runs `kling/ai-avatar-standard` (720x1280) and does not switch to
+**The avatar model is standard tier, always. Pro is ruled out — decided
+2026-10-06, final.** The backup is `kling/ai-avatar-standard` (720x1280) and does
+not switch to
 `kling/ai-avatar-pro`, the 1080p route at twice the per-second rate. This
 closes the back and forth: pro was declined on 2026-09-10, reinstated on
 2026-09-12 when the client asked for 1080p, and dropped for good before Batch 1.
@@ -926,16 +950,14 @@ no resolution parameter on either endpoint — the model id is the whole switch.
 The code still derives the rate from `VIDEO_MODEL_ID`, so the switch exists; it
 is a decision not to use it, not a missing capability.
 
-**`VIDEO_MODEL_ID` alone decides both what is submitted and what is reserved.**
-`Settings.video_is_pro` derives from it, so the budget cannot disagree with what
+**The model id alone decides both what is submitted and what is reserved.**
+`budget.video_rate_usd` takes the id actually sent, so the budget cannot disagree with what
 was sent. There is no separate `VIDEO_USE_PRO` — there was, and setting one
 without the other silently under-reserved by 2x on the only expensive step.
 
-**The rates agreed on 2026-09-15 and this paragraph used to say they did
-not.** `common/budget.py` was corrected in `cf00e4a` to $0.036/$0.072 and now
-matches the tables above; the claim that it pins $0.04/$0.08 and over-reserves
-by 11.1% outlived the fix by five days and was still being quoted as current.
-`job_costs` reads true. Reconcile against the provider dashboard after any
+**The avatar rate rose ~30% in November 2026**, from $0.036 to $0.05, and
+`common/budget.py` followed on 2026-12-31. `job_costs` for renders in between
+(Batches 2 to 4) still carries the old rate and reads low. Reconcile against the provider dashboard after any
 batch anyway — `docs/TALKING_HEAD_PIPELINE_REFERENCE.md` still carries $0.04/s,
 correctly, because it records what the OTHER stack measured and is not our
 config.
@@ -1312,7 +1334,8 @@ A version string is a thing you can forget to bump — edit the wording, leave
 the version, and every existing job skips regeneration and ships the old
 motion. Hashing the text removes the failure mode. The price is real: editing
 `AVATAR_PROMPT` re-runs the video stage on every job that has not completed, at
-$0.036 per output second on standard. Completed jobs are never rescheduled.
+full price per output second. Completed jobs are never rescheduled.
+`SPEAKING_PROMPT` is hashed the same way.
 
 **31. A plate is never edited in place - and the uniform reference rides on the
 plate row for the same reason.**
@@ -1409,6 +1432,32 @@ the hash payload only for a non-Hindi job, so a Hindi job hashes exactly as it
 did before multilingual — the tests pin those values as literals, and a
 "tidy-up" that always includes the language re-runs paid audio on every open
 Hindi job.
+
+**36. The video model speaks the script itself. It is never given our recording
+to lip-sync.**
+*`stages/real.py:VideoStage`, `stages/vendors.py:SPEAKING_PROMPT`, `prep/script.py:LocalScript`, pinned by [`tests/test_speaking_video.py`](tests/test_speaking_video.py)*
+`muse/video-2-0` replaced the avatar model on 2026-12-31 (client-approved in all
+seven languages) because the avatar rate rose ~30%. It makes the voice and the
+lips together, from the script and a 10-12s sample of the voice. Handed the
+finished recording instead, its lips drift against it WITHIN one video — half a
+second out at the start of a take and a twentieth at the end — so no fixed delay
+fixes it, and one in ten came back with speech that was not ours at all.
+
+- **Every word is in local script**, the brand included, and "8" is a word. A
+  word it swallows is split by syllable with dashes: Hindi "Synthetic" came out
+  as "sintik" in Latin and as सिंथेटिक, and right as सिन-थे-टिक.
+- **Names are spelled by a text model, once**, and kept in `spoken_forms`
+  (0018). A person's correction (`castrol spoken-form`) always wins.
+- **The recorded voice still runs on every job** (~$0.02). Its length is how long
+  a take to ask for, and it is what the backup lip-syncs.
+- **The backup is `VIDEO_BACKUP_MODEL_ID`, the avatar model.** A refusal gets one
+  more try, because the provider's own check varies. After that — or when a
+  provider error or timeout has used up its retries — `VideoStage._model`
+  answers with the backup, so the `input_hash` moves and invariant 34 releases
+  the job by itself. `video.submitted` carries `backup=true`. Famous names are
+  what it refuses, and a mechanic can share one: that is why this exists.
+- **Nothing checks what it said.** An automatic speech check was offered and
+  declined on 2026-12-31. A wrong word is found by someone watching.
 
 ---
 
@@ -1641,7 +1690,8 @@ script at 30–40s is comfortably inside proven range. The original 18–25s ass
 conservative by about half. Budget **8–20 minutes** of wall clock per render,
 not two.
 
-**Stage A is the voice provider, direct API** — the one deliberate exception to
+**Stage A is the voice provider, direct API**, and since 2026-12-31 its audio is
+heard only in backup videos (invariant 36) — the one deliberate exception to
 "the two gateways only", because that intersection has no voice-cloning Hindi
 lane. The voice is created by hand in that provider's dashboard and referenced
 by id: **there is no cloning call in the pipeline.**

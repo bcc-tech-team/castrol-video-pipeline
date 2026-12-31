@@ -34,7 +34,7 @@ from .common.errors import (
 )
 from .common.events import record_event
 from .common.logging import get_logger, job_context
-from .config import get_settings
+from .config import get_settings, speaks_script
 from .stages.base import (
     DEFAULT_PLAN,
     STAGE_DEPENDENCIES,
@@ -122,6 +122,28 @@ def retry_delay_for(attempts: int, code: StageErrorCode) -> int | None:
     return backoff_seconds(attempts)
 
 
+#: Terminal failures of the main video model that send a job to the backup
+#: model (`VideoStage._model`): it was refused, or the retries ran out.
+VIDEO_BACKUP_CODES = (
+    StageErrorCode.VENDOR_REJECTED,
+    StageErrorCode.VENDOR_UNAVAILABLE,
+    StageErrorCode.VENDOR_TIMEOUT,
+)
+
+
+def second_look_delay(run: dict[str, Any], code: StageErrorCode) -> int | None:
+    """One more try for a render the SPEAKING model refused. None otherwise.
+
+    The exception to "a rejection is terminal" (`TERMINAL_STAGE_ERRORS`): this
+    provider says its check varies, and that the same request can be refused
+    once and accepted on a retry. Once, because the backup model is next.
+    """
+    speaking = speaks_script(str(run.get("model_id") or ""))
+    if code == StageErrorCode.VENDOR_REJECTED and speaking and int(run["attempts"]) <= 1:
+        return RETRY_BASE_S
+    return None
+
+
 def unavailable_backoff() -> list[int]:
     """The VENDOR_UNAVAILABLE schedule, in seconds per attempt. The last repeats."""
     raw = get_settings().unavailable_backoff_s
@@ -193,6 +215,19 @@ def load_context(job_id: str) -> JobContext:
     if row is None:
         raise LookupError(f"No job {job_id}")
 
+    # Failures the backup video model exists for. Not BUDGET_EXHAUSTED (the
+    # backup spends the same budget) and not INTERNAL or ASSET_MISSING (ours to
+    # fix, and the backup would hide them). `redo` leaves failed rows alone, so
+    # a job the main model refused goes to the backup again.
+    failed_videos = db.fetch_all(
+        """
+        SELECT DISTINCT input_hash FROM stage_runs
+         WHERE job_id = %(job_id)s AND stage = 'video' AND status = 'failed'
+           AND error_code = ANY(%(codes)s);
+        """,
+        {"job_id": job_id, "codes": [str(c) for c in VIDEO_BACKUP_CODES]},
+    )
+
     return JobContext(
         job_id=str(row["job_id"]),
         submission_id=str(row["submission_id"]),
@@ -212,6 +247,7 @@ def load_context(job_id: str) -> JobContext:
         image_url_raw=row["image_url_raw"] or "",
         raw=row["raw"] or {},
         upstream=succeeded_runs(str(row["job_id"])),
+        failed_video_inputs=frozenset(str(r["input_hash"]) for r in failed_videos),
     )
 
 
@@ -713,9 +749,9 @@ def expected_render_spend() -> dict[str, Any]:
                               AND r.status IN ('succeeded', 'running'));
         """
     )
-    per_render = budget.video_cost_usd(s.render_seconds_estimate, pro=s.video_is_pro)
+    per_render = budget.video_cost_usd(s.render_seconds_estimate, s.video_model_id)
     total = sum(
-        (budget.video_cost_usd(r["audio_ms"] / 1000, pro=s.video_is_pro)
+        (budget.video_cost_usd(r["audio_ms"] / 1000, s.video_model_id)
          if r.get("audio_ms") else per_render)
         for r in rows
     )
@@ -1296,7 +1332,9 @@ def poll_once(*, limit: int = 100, job_id: str | None = None) -> int:
                 code = exc.code if isinstance(exc, PipelineError) else StageErrorCode.INTERNAL
                 if code == StageErrorCode.VENDOR_UNAVAILABLE:
                     _record_outcome(stage, failed=True)
-                delay = retry_delay_for(int(run["attempts"]), code)
+                delay = second_look_delay(run, code)
+                if delay is None:
+                    delay = retry_delay_for(int(run["attempts"]), code)
                 db.mark_failed(
                     str(run["id"]),
                     error_code=str(code),

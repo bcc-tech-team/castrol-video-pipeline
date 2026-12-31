@@ -551,6 +551,19 @@ So before merging anything that touches `AVATAR_PROMPT`, `IMAGE_PROMPT`, a model
 id or the card geometry, either prove it through `spikes/prototype.py` first or
 pin the sha on the box until you have looked at a render.
 
+**Switching the video model is an edit on the box, not a merge.** `VIDEO_MODEL_ID`
+in `/opt/castrol-video-pipeline/.env` wins over the code's default. To go to the
+speaking model, in this order:
+
+1. Migration `0018` applied (from a workstation, `scripts/apply_migration.py`).
+2. Seven voice samples registered (`castrol register-voice-sample`).
+3. The merged image on the box.
+4. `VIDEO_MODEL_ID=muse/video-2-0` in the `.env`, and `VIDEO_BACKUP_MODEL_ID`
+   either unset or `kling/ai-avatar-standard`.
+5. `castrol doctor`: `video_model` says muse and `voice_samples_missing` is `[]`.
+
+Setting `VIDEO_MODEL_ID=kling/ai-avatar-standard` puts everything back.
+
 To check what the box is actually running:
 
 ```bash

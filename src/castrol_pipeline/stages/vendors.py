@@ -20,6 +20,7 @@ Gateway quirks that are not optional to know:
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -313,6 +314,34 @@ def _image_base() -> str:
     return (get_settings().image_base_url or "https://api.apimart.ai/v1").rstrip("/")
 
 
+def text_complete(prompt: str, *, model_id: str) -> str:
+    """One short text answer, on the image provider's account."""
+    # Down or unreachable is VendorUnavailable, which has the long retry budget:
+    # it must not use up a job's three tries or read as an unusable spelling.
+    try:
+        with httpx.Client(timeout=90.0) as c:
+            r = c.post(
+                f"{_image_base()}/chat/completions",
+                headers=_image_headers(),
+                json={"model": model_id, "max_tokens": 1500, "stream": False,
+                      "messages": [{"role": "user", "content": prompt}]},
+            )
+    except httpx.TransportError as exc:
+        raise VendorUnavailable(f"text provider unreachable: {exc}") from exc
+    if r.status_code >= 500:
+        raise VendorUnavailable(f"text provider: HTTP {r.status_code}")
+    j = _body(r, "text provider")
+    # Some gateways wrap the answer in `data`; the standard shape does not.
+    body = j["data"] if isinstance(j.get("data"), dict) else j
+    try:
+        return str(body["choices"][0]["message"]["content"] or "")
+    except (KeyError, IndexError, TypeError):
+        raise StageFailure(
+            f"text provider gave no answer: {json.dumps(j)[:300]}",
+            code=StageErrorCode.INTERNAL,
+        ) from None
+
+
 def image_submit(
     plate_url: str,
     photo_url: str,
@@ -479,6 +508,78 @@ def video_submit(
     # A 429 here used to read as `code != 200` and raise VendorRejected, which
     # is terminal: one burst over the provider's 20-per-10s limit killed the
     # job outright. It is now VendorThrottled, which puts the run back.
+    j = _body(r, "video provider submit")
+    if j.get("code") != 200:
+        raise VendorRejected(f"video provider submit rejected: {json.dumps(j)[:400]}")
+    return str(j["data"]["taskId"])
+
+
+#: What the SPEAKING model is told. Unlike the avatar model it is given no
+#: recording to follow: it reads the quoted script in the voice of the sample.
+#: The wording is what made the videos the client approved on 2026-12-31, apart
+#: from the last point below. Three things in it are deliberate:
+#:
+#:   * Never "copy the audio" or "in sync with @Audio1". Given our recording to
+#:     lip-sync, this model's lips drift against it within a single video - 0.5s
+#:     out at the start of a take and 0.05s at the end - and no fixed delay
+#:     repairs that. Making both together does not drift.
+#:   * No adjectives for the voice ("slow", "clear"). The provider's guide says
+#:     the model follows the adjective instead of the sample.
+#:   * He is "the man", not his name as in those tests: the prompt check refuses famous
+#:     names, and plenty of mechanics share one. His name is still in the line.
+#:
+#: In the video input_hash as text, like AVATAR_PROMPT (invariant 30).
+SPEAKING_PROMPT = (
+    "The clip opens directly on @Image1. One continuous shot from a fixed "
+    "camera, no cuts.\n\n"
+    "The man from @Image1, an Indian auto mechanic in his Castrol work uniform, "
+    "is alone in the frame, speaking directly to camera in his garage. Relaxed "
+    "and natural, with a warm, engaged face, and a steady head that stays level "
+    "and facing camera with only slight natural movement. His hands stay low "
+    "and mostly still, one on each side of his body, apart from each other and "
+    "clear of one another at all times, with only small slow movements that "
+    "settle back to rest. Keep the existing framing, uniform, branding and "
+    "background unchanged, with the garage behind him still for the whole "
+    "take.\n\n"
+    "The man from @Image1 speaks {language} with the voice of @Audio1 and says, "
+    'word for word: "{script}"\n\n'
+    "He says these words once, at an even pace across the whole clip, with his "
+    "lips in sync, then stays quiet and keeps looking at the camera. No music "
+    "and no other voices."
+)
+
+#: The speaking model's length, which it is TOLD (the avatar model takes its
+#: length from the audio). Whole seconds, and nothing outside this is accepted.
+SPEAKING_MIN_SECONDS = 4
+SPEAKING_MAX_SECONDS = 30
+
+
+def speaking_seconds(audio_seconds: float) -> int:
+    """How long a take to ask for: the recorded voice's length, rounded up.
+
+    The recording is the same script in the same voice, so it is the best
+    measure there is of how long the line takes. 4 of 870 Hindi jobs ran just
+    over 30s (30.3 at most); those are asked for in 30.
+    """
+    return min(max(math.ceil(audio_seconds), SPEAKING_MIN_SECONDS), SPEAKING_MAX_SECONDS)
+
+
+def speaking_submit(
+    image_url: str, voice_url: str, *, model_id: str, prompt: str, seconds: int
+) -> str:
+    """Submit a render the model voices itself. Returns a task id. 3-9 minutes."""
+    with httpx.Client(timeout=120.0) as c:
+        r = c.post(
+            f"{_video_base()}/api/v1/jobs/createTask",
+            headers=_video_headers(),
+            json={"model": model_id,
+                  "input": {"prompt": prompt,
+                            "reference_images": [image_url],
+                            "reference_audios": [voice_url],
+                            "ratio": "9:16",
+                            "resolution": "720p",
+                            "duration": seconds}},
+        )
     j = _body(r, "video provider submit")
     if j.get("code") != 200:
         raise VendorRejected(f"video provider submit rejected: {json.dumps(j)[:400]}")

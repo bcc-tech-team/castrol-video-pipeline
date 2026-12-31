@@ -79,6 +79,29 @@ DEFAULT_LANGUAGE = "hi"
 
 
 @dataclass(frozen=True)
+class LocalScript:
+    """The script as the VIDEO MODEL speaks it: every word in the local script.
+
+    Used when `Settings.video_speaks_script`. Approved by the client on
+    2026-12-31, heard in all seven languages. Two rules came out of that test:
+
+      * NOTHING in Latin letters, the brand included, and "8" as a word.
+      * A word the model swallows is split by syllable with dashes. Hindi
+        "Synthetic" came out as "sintik" both in Latin and as सिंथेटिक;
+        सिन-थे-टिक was right.
+    """
+
+    #: Slots are {name}, {workshop} and {place}, each already in local script.
+    template: str
+    #: The Unicode block of the script, so a spelling can be checked.
+    block: tuple[int, int]
+    #: Languages that fuse a case ending onto the noun ask for the slot WITH
+    #: its ending; None asks for the plain form. Read by `spoken_forms.py`.
+    workshop_form: str | None = None
+    place_form: str | None = None
+
+
+@dataclass(frozen=True)
 class Language:
     """One spoken language, and everything the pipeline needs to speak it.
 
@@ -110,6 +133,9 @@ class Language:
     #: Sent as the voice provider's `language` field. None sends no field,
     #: which is what Hindi has always done (TECH_DESIGN: test before adding it).
     tts_language: str | None
+    #: None sends this language down the backup route (recorded voice + avatar
+    #: model), because the video model has nothing it may speak.
+    local: LocalScript | None = None
 
 
 #: Every language except Hindi has TWO scripts. "v1" is our draft of
@@ -152,6 +178,18 @@ LANGUAGES: tuple[Language, ...] = (
         code="hi", name="Hindi", aliases=("hinglish", "हिंदी", "हिन्दी"),
         current=None, approved=True, tts_language=None,
         templates=SCRIPT_TEMPLATES,
+        local=LocalScript(
+            template=(
+                "मैं हूँ {name}, {workshop} से। सर्विस हो, रिपेयर हो या इंजन की दिक्कत, "
+                "मैं हर गाड़ी का ख्याल रखता हूँ। गाड़ी स्टार्ट होते ही, पहले आठ "
+                "सेकंड्स में, इंजन पार्ट्स का सबसे ज़्यादा वेयर होता है। इसी वेयर से "
+                "बचाने के लिए, मैं रेकमेंड करता हूँ, कैस्ट्रॉल मैग्नाटेक फुल "
+                "सिन-थे-टिक प्रीमियम ऑयल, जो इंजन स्टार्ट होने से पहले ही, "
+                "प्रोटेक्शन देना शुरू करता है। आइए {place} पर, या स्क्रीन पर दिए "
+                "नंबर पर कॉल करें।"
+            ),
+            block=(0x0900, 0x097F),
+        ),
     ),
     Language(
         code="ta", name="Tamil", aliases=("tamil", "தமிழ்"),
@@ -181,6 +219,25 @@ LANGUAGES: tuple[Language, ...] = (
                 "நம்பருக்கு கால் பண்ணுங்க."
             ),
         },
+        local=LocalScript(
+            template=(
+                "நான் {name}, {workshop}. சர்வீஸ் ஆனாலும் ரிப்பேர் ஆனாலும், ஒவ்வொரு "
+                "வண்டியையும் கவனமா பார்த்துப்பேன். வண்டி ஸ்டார்ட் ஆன முதல் எட்டு "
+                "விநாடிகளில்தான் எஞ்சின் தேய்மானம் அதிகம். இதிலிருந்து பாதுகாக்க, "
+                "நான் பரிந்துரைப்பது காஸ்ட்ரால் மேக்னாடெக் ஃபுல் சிந்தெட்டிக் "
+                "பிரீமியம் ஆயில். சர்வீஸுக்கு {place} வாங்க, இல்லனா ஸ்கிரீன்ல "
+                "இருக்கிற நம்பருக்கு கால் பண்ணுங்க."
+            ),
+            block=(0x0B80, 0x0BFF),
+            workshop_form=(
+                "\"from the workshop\", ending -இலிருந்து joined on: "
+                "Sharma Motors -> சர்மா மோட்டார்ஸிலிருந்து"
+            ),
+            place_form=(
+                "\"in the place\", ending -ல: Velachery, Chennai -> "
+                "வேளச்சேரி, சென்னை-ல"
+            ),
+        ),
     ),
     Language(
         code="te", name="Telugu", aliases=("telugu", "తెలుగు"),
@@ -210,6 +267,21 @@ LANGUAGES: tuple[Language, ...] = (
                 "నంబర్‌కు కాల్ చేయండి."
             ),
         },
+        local=LocalScript(
+            template=(
+                "నేను {name}, {workshop} నుంచి. సర్వీస్ అయినా, రిపేర్ అయినా ప్రతి "
+                "వాహనాన్ని జాగ్రత్తగా చూసుకుంటాను. వాహనం స్టార్ట్ అయిన మొదటి ఎనిమిది "
+                "సెకన్లలోనే ఇంజిన్ వేర్ ఎక్కువగా ఉంటుంది. దీని నుంచి రక్షణ కోసం నేను "
+                "సిఫార్సు చేసేది క్యాస్ట్రాల్ మాగ్నాటెక్ ఫుల్ సింథటిక్ ప్రీమియం ఆయిల్. "
+                "సర్వీస్ కోసం {place} సంప్రదించండి లేదా స్క్రీన్‌పై ఉన్న నంబర్‌కు కాల్ "
+                "చేయండి."
+            ),
+            block=(0x0C00, 0x0C7F),
+            place_form=(
+                "\"in the place\", ending లో joined on: Ameerpet, "
+                "Hyderabad -> అమీర్‌పేట్, హైదరాబాద్‌లో"
+            ),
+        ),
     ),
     Language(
         code="kn", name="Kannada", aliases=("kannada", "ಕನ್ನಡ"),
@@ -238,6 +310,24 @@ LANGUAGES: tuple[Language, ...] = (
                 "ನಂಬರ್‌ಗೆ ಕರೆ ಮಾಡಿ."
             ),
         },
+        local=LocalScript(
+            template=(
+                "ನಾನು {name}, {workshop}. ಸರ್ವಿಸ್ ಆಗಲಿ, ರಿಪೇರಿ ಆಗಲಿ, ಪ್ರತಿ ವಾಹನದ "
+                "ಕಾಳಜಿ ವಹಿಸುತ್ತೇನೆ. ವಾಹನ ಸ್ಟಾರ್ಟ್ ಆದ ಮೊದಲ ಎಂಟು ಸೆಕೆಂಡುಗಳಲ್ಲೇ ಎಂಜಿನ್ "
+                "ವೇರ್ ಹೆಚ್ಚಾಗುತ್ತದೆ. ಇದರಿಂದ ರಕ್ಷಣೆಗಾಗಿ ನಾನು ಶಿಫಾರಸು ಮಾಡುವುದು "
+                "ಕ್ಯಾಸ್ಟ್ರಾಲ್ ಮ್ಯಾಗ್ನಾಟೆಕ್ ಫುಲ್ ಸಿಂಥೆಟಿಕ್ ಪ್ರೀಮಿಯಂ ಆಯಿಲ್. ಸರ್ವಿಸ್‌ಗಾಗಿ "
+                "{place} ಸಂಪರ್ಕಿಸಿ ಅಥವಾ ಸ್ಕ್ರೀನ್ ಮೇಲಿರುವ ನಂಬರ್‌ಗೆ ಕರೆ ಮಾಡಿ."
+            ),
+            block=(0x0C80, 0x0CFF),
+            workshop_form=(
+                "\"from the workshop\", ending ನಿಂದ joined on: Sharma "
+                "Motors -> ಶರ್ಮಾ ಮೋಟಾರ್ಸ್‌ನಿಂದ"
+            ),
+            place_form=(
+                "\"in the place\", in its natural locative: Jayanagar, "
+                "Bengaluru -> ಜಯನಗರ, ಬೆಂಗಳೂರಿನಲ್ಲಿ"
+            ),
+        ),
     ),
     Language(
         code="bn", name="Bengali", aliases=("bengali", "bangla", "বাংলা"),
@@ -264,6 +354,20 @@ LANGUAGES: tuple[Language, ...] = (
                 "নম্বরে ফোন করুন।"
             ),
         },
+        local=LocalScript(
+            template=(
+                "আমি {name}, {workshop} থেকে। সার্ভিস হোক বা রিপেয়ার, প্রতিটি গাড়ির যত্ন "
+                "নিই। গাড়ি স্টার্ট হওয়ার প্রথম আট সেকেন্ডেই ইঞ্জিনের ক্ষয় সবচেয়ে "
+                "বেশি হয়। এই ক্ষয় থেকে সুরক্ষার জন্য আমি পরামর্শ দিই ক্যাস্ট্রল "
+                "ম্যাগনাটেক ফুল সিন্থেটিক প্রিমিয়াম অয়েল। সার্ভিসের জন্য {place} "
+                "যোগাযোগ করুন অথবা স্ক্রিনে দেওয়া নম্বরে ফোন করুন।"
+            ),
+            block=(0x0980, 0x09FF),
+            place_form=(
+                "\"in the place\", in its natural locative: Behala, "
+                "Kolkata -> বেহালা, কলকাতায়"
+            ),
+        ),
     ),
     Language(
         code="ml", name="Malayalam", aliases=("malayalam", "മലയാളം"),
@@ -294,6 +398,25 @@ LANGUAGES: tuple[Language, ...] = (
                 "കാണുന്ന നമ്പറിൽ വിളിക്കൂ."
             ),
         },
+        local=LocalScript(
+            template=(
+                "ഞാൻ {name}, {workshop} നിന്നാണ്. സർവീസായാലും റിപ്പയറായാലും, ഓരോ "
+                "വണ്ടിയും ഞാൻ ശ്രദ്ധയോടെ നോക്കാറുണ്ട്. വണ്ടി സ്റ്റാർട്ട് ചെയ്യുന്ന ആദ്യത്തെ "
+                "എട്ട് സെക്കൻഡിലാണ് എൻജിനിൽ ഏറ്റവും കൂടുതൽ തേയ്മാനം സംഭവിക്കുന്നത്. ഇതിൽ "
+                "നിന്ന് എൻജിനെ സംരക്ഷിക്കാൻ ഞാൻ ശുപാർശ ചെയ്യുന്നത് കാസ്ട്രോൾ മാഗ്നാടെക് "
+                "ഫുൾ സിന്തറ്റിക് പ്രീമിയം ഓയിൽ ആണ്. സർവീസിനായി {place} ബന്ധപ്പെടുക. "
+                "അല്ലെങ്കിൽ സ്ക്രീനിൽ കാണുന്ന നമ്പറിൽ വിളിക്കൂ."
+            ),
+            block=(0x0D00, 0x0D7F),
+            workshop_form=(
+                "\"in the workshop\", in its natural locative: Sharma "
+                "Motors -> ശർമ്മ മോട്ടോഴ്സിൽ"
+            ),
+            place_form=(
+                "\"in the place\", in its natural locative: Edappally, "
+                "Kochi -> ഇടപ്പള്ളി, കൊച്ചിയിൽ"
+            ),
+        ),
     ),
     # Odia, added 2026-11-16 from the client's copy. There is no draft of
     # ours, so the client's copy is v1. The copy arrived with its slot
@@ -324,6 +447,17 @@ LANGUAGES: tuple[Language, ...] = (
                 "ଦିଆଯାଇଥିବା ନମ୍ବରରେ କଲ୍ କରନ୍ତୁ।"
             ),
         },
+        local=LocalScript(
+            template=(
+                "ମୁଁ ହେଉଛି {name}, {workshop} ରୁ। ସର୍ଭିସ୍ ହେଉ କି ରିପେୟାର୍, ପ୍ରତ୍ୟେକ ଗାଡ଼ିର "
+                "ଭଲଭାବେ ଯତ୍ନ ନେବା ମୋର ଦାୟିତ୍ୱ। ଗାଡ଼ି ଷ୍ଟାର୍ଟ ହେବାର ପ୍ରଥମ ଆଠ ସେକେଣ୍ଡରେ "
+                "ଇଞ୍ଜିନ୍‌ରେ ସବୁଠାରୁ ଅଧିକ ୱେୟାର୍ ହୁଏ। ଏଥିରୁ ବଞ୍ଚିବା ପାଇଁ ମୁଁ କାଷ୍ଟ୍ରୋଲ୍ "
+                "ମ୍ୟାଗ୍ନାଟେକ୍ ଫୁଲ୍ ସିନ୍ଥେଟିକ୍ ପ୍ରିମିୟମ୍ ଅଏଲ୍ ବ୍ୟବହାର କରିବାକୁ ସୁପାରିଶ କରେ, "
+                "ଯାହା ଆରମ୍ଭରୁ ହିଁ ପ୍ରୋଟେକ୍ସନ୍ ଦେବା ଆରମ୍ଭ କରେ। ଆସନ୍ତୁ, {place} ରେ ଆମ ସହ "
+                "ଯୋଗାଯୋଗ କରନ୍ତୁ କିମ୍ବା ସ୍କ୍ରିନ୍‌ରେ ଦିଆଯାଇଥିବା ନମ୍ବରରେ କଲ୍ କରନ୍ତୁ।"
+            ),
+            block=(0x0B00, 0x0B7F),
+        ),
     ),
 )
 
@@ -464,3 +598,14 @@ def fill_script(
 def word_count(text: str) -> int:
     """Used by spike 0.1 to check the script against the model's max duration."""
     return len(text.split())
+
+
+def fill_local_script(language: str, *, name: str, workshop: str, place: str) -> str | None:
+    """The script the video model speaks, or None if this language has none.
+
+    The slots must already be in local script (`spoken_forms.py`).
+    """
+    local = get_language(language).local
+    if local is None:
+        return None
+    return local.template.format(name=name, workshop=workshop, place=place)

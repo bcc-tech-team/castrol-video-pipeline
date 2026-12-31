@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal
 
+from ..config import speaks_script
 from .db import fetch_one
 from .errors import BudgetExhausted
 from .logging import get_logger
@@ -29,7 +30,8 @@ log = get_logger(__name__)
 #: failure direction, but it fails the whole stage, so keep them in sync.
 VENDOR_TTS = "tts"  # voice provider, direct API — billed per 1000 chars, ceiled
 VENDOR_IMAGE = "apimart_image"  # gpt-image-2-max — billed per call
-VENDOR_VIDEO = "kie_video"  # kling-avatar-v2 — billed PER OUTPUT SECOND
+VENDOR_VIDEO = "kie_video"  # every video model — billed PER OUTPUT SECOND
+VENDOR_TEXT = "apimart_text"  # local-script spellings at prep — billed per token
 
 #: Provider rates in USD, used to turn a stage's known inputs into the
 #: reservation. Rates are checked into code rather than config because getting
@@ -44,14 +46,21 @@ VENDOR_VIDEO = "kie_video"  # kling-avatar-v2 — billed PER OUTPUT SECOND
 #: forgiving direction is still a number nobody can use. `docs/COST_PER_VIDEO.md`
 #: holds the full tables.
 USD_PER_IMAGE_2K = Decimal("0.014")               # image provider, gpt-image-2 @ 2K
-USD_PER_VIDEO_SECOND_STANDARD = Decimal("0.036")  # video provider, kling/ai-avatar-standard
-USD_PER_VIDEO_SECOND_PRO = Decimal("0.072")       # kling/ai-avatar-pro
+#: The avatar rates rose ~30% in November 2026: 0.036 became 0.05, measured
+#: 2026-12-23 from the provider's own `creditsConsumed` (~10 credits a second).
+#: Pro was not measured; it is kept at twice standard.
+USD_PER_VIDEO_SECOND_SPEAKING = Decimal("0.03")   # muse/video-2-0, 6 credits
+USD_PER_VIDEO_SECOND_STANDARD = Decimal("0.05")   # kling/ai-avatar-standard
+USD_PER_VIDEO_SECOND_PRO = Decimal("0.10")        # kling/ai-avatar-pro
 
-#: The video provider reports its balance in its own credits. Measured
-#: 2026-09-14, not inferred: nine standard renders billing 250 output seconds
-#: consumed exactly 1864 credits, which at $0.036/s is ~207 per USD. The older
-#: 166 came from reading a refusal message and was wrong by a quarter.
-VIDEO_CREDITS_PER_USD = Decimal("207")
+#: One spelling request, rounded UP from ~400 tokens in and ~150 out. At most
+#: one per job, and none for a name, workshop and place already seen.
+USD_PER_TEXT_CALL = Decimal("0.005")
+
+#: The video provider reports its balance in its own credits. It publishes the
+#: speaking model as "6 credits ($0.03)" a second, which is 200 per USD. The
+#: earlier 207 was derived from a rate that turned out to be slightly low.
+VIDEO_CREDITS_PER_USD = Decimal("200")
 
 #: The voice provider bills 1 credit per CHARACTER, 100K credits per $5. Per character,
 #: not per block: there is no kilochar rounding to apply. An earlier $0.10 per
@@ -112,8 +121,15 @@ def vendor_call(
     yield
 
 
-def video_cost_usd(duration_seconds: float, pro: bool = False) -> Decimal:
-    """Estimated cost of one avatar render. Duration ceils to whole seconds.
+def video_rate_usd(model_id: str) -> Decimal:
+    """USD per output second, from the model id that is actually submitted."""
+    if speaks_script(model_id):
+        return USD_PER_VIDEO_SECOND_SPEAKING
+    return USD_PER_VIDEO_SECOND_PRO if "pro" in model_id.lower() else USD_PER_VIDEO_SECOND_STANDARD
+
+
+def video_cost_usd(duration_seconds: float, model_id: str) -> Decimal:
+    """Estimated cost of one render. Duration ceils to whole seconds.
 
     Never call this with a duration that was not probed from the actual audio.
 
@@ -122,8 +138,7 @@ def video_cost_usd(duration_seconds: float, pro: bool = False) -> Decimal:
     34.2s down to 34 and under-reserves on the most expensive step in the
     pipeline. Ints floor and would have been fine; Decimals are not.
     """
-    rate = USD_PER_VIDEO_SECOND_PRO if pro else USD_PER_VIDEO_SECOND_STANDARD
-    return rate * Decimal(math.ceil(Decimal(str(duration_seconds))))
+    return video_rate_usd(model_id) * Decimal(math.ceil(Decimal(str(duration_seconds))))
 
 
 def tts_cost_usd(char_count: int) -> Decimal:

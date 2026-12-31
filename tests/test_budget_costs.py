@@ -8,10 +8,13 @@ exactly the call that matters.
 from decimal import Decimal
 
 from castrol_pipeline.common.budget import (
+    USD_PER_VIDEO_SECOND_SPEAKING,
     USD_PER_VIDEO_SECOND_STANDARD,
     tts_cost_usd,
     video_cost_usd,
 )
+
+AVATAR = "kling/ai-avatar-standard"
 
 
 class TestVideoCost:
@@ -24,21 +27,25 @@ class TestVideoCost:
     """
 
     def test_whole_seconds(self):
-        assert video_cost_usd(35) == USD_PER_VIDEO_SECOND_STANDARD * 35
+        assert video_cost_usd(35, AVATAR) == USD_PER_VIDEO_SECOND_STANDARD * 35
 
     def test_fractional_seconds_ceil(self):
         # Regression: Decimal floor division truncates toward zero, so the
         # -(-x // 1) idiom returned 34 here and under-reserved by a second.
-        assert video_cost_usd(34.2) == USD_PER_VIDEO_SECOND_STANDARD * 35
-        assert video_cost_usd(34.0001) == USD_PER_VIDEO_SECOND_STANDARD * 35
+        assert video_cost_usd(34.2, AVATAR) == USD_PER_VIDEO_SECOND_STANDARD * 35
+        assert video_cost_usd(34.0001, AVATAR) == USD_PER_VIDEO_SECOND_STANDARD * 35
 
     def test_pro_is_double(self):
-        assert video_cost_usd(35, pro=True) == video_cost_usd(35) * 2
+        assert video_cost_usd(35, "kling/ai-avatar-pro") == video_cost_usd(35, AVATAR) * 2
+
+    def test_the_speaking_model_has_its_own_rate(self):
+        assert video_cost_usd(28.6, "muse/video-2-0") == USD_PER_VIDEO_SECOND_SPEAKING * 29
+        assert USD_PER_VIDEO_SECOND_SPEAKING < USD_PER_VIDEO_SECOND_STANDARD
 
     def test_never_under_estimates(self):
         for tenths in range(1, 600):
             seconds = tenths / 10
-            assert video_cost_usd(seconds) >= (
+            assert video_cost_usd(seconds, AVATAR) >= (
                 USD_PER_VIDEO_SECOND_STANDARD * Decimal(str(seconds))
             )
 
@@ -71,5 +78,5 @@ class TestTtsCost:
     def test_is_a_rounding_error_next_to_video(self):
         # A ~450 char script against 25s of avatar: TTS must stay ~2%, not the
         # ~7% the old model implied. If this flips, the cost docs are wrong.
-        share = tts_cost_usd(450) / (tts_cost_usd(450) + video_cost_usd(25))
+        share = tts_cost_usd(450) / (tts_cost_usd(450) + video_cost_usd(25, AVATAR))
         assert share < Decimal("0.03")

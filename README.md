@@ -48,7 +48,8 @@ a video that gets shared around.
   voice provider   image provider, gpt-image-2 @2K
   sonic-3.6        person replacement on the plate
         └───────┬───────┘
-  [C] video    kling-avatar-standard       (8-20 MINUTES)     $0.036 / second
+  [C] video    muse/video-2-0, speaks the script (3-9 MIN)    $0.03 / second
+        │      backup: kling-avatar-standard lip-syncs A      $0.05 / second
         │
   [D] composite  Pillow + ffmpeg, burn in the lower-third      free
         │
@@ -59,7 +60,13 @@ a video that gets shared around.
     deliver    POST {phone, videoLink}   (OFF by default)
 ```
 
-A and B are independent and run ahead. C is the bottleneck and 96% of the cost.
+A and B are independent and run ahead. C is the bottleneck and ~95% of the cost.
+
+**C speaks for itself.** It gets the script in the language's own script and a
+10-12s sample of the voice, and makes the speech and the lips together. A's
+recording sets how long the take is, and is what the backup model lip-syncs when
+the main one refuses a job or keeps failing on it. Why, and the rules that came
+out of testing it: CLAUDE.md, invariant 36.
 
 All eight stages live in
 [`stages/real.py`](src/castrol_pipeline/stages/real.py) as one class each. The
@@ -70,10 +77,10 @@ local and free.
 
 | Stage | Class | Provider call | Local work | Cost |
 |---|---|---|---|---|
-| `prep` | `PrepStage` | — | [`prep/script.py`](src/castrol_pipeline/prep/script.py), [`prep/normalise.py`](src/castrol_pipeline/prep/normalise.py) | free |
+| `prep` | `PrepStage` | — | [`prep/script.py`](src/castrol_pipeline/prep/script.py), [`prep/normalise.py`](src/castrol_pipeline/prep/normalise.py), [`prep/spoken_forms.py`](src/castrol_pipeline/prep/spoken_forms.py) | ≤$0.005 |
 | `audio` **A** | `AudioStage` | [`vendors.py`](src/castrol_pipeline/stages/vendors.py) `voice_tts` | [`media.py`](src/castrol_pipeline/stages/media.py) `to_mp3`, `probe_duration_seconds` | $0.00005/char |
 | `image` **B** | `ImageStage` | [`vendors.py`](src/castrol_pipeline/stages/vendors.py) `image_submit` / `image_poll` | — | $0.014 |
-| `video` **C** | `VideoStage` | [`vendors.py`](src/castrol_pipeline/stages/vendors.py) `video_submit` / `video_poll` | — | $0.036/s |
+| `video` **C** | `VideoStage` | [`vendors.py`](src/castrol_pipeline/stages/vendors.py) `speaking_submit` (backup `video_submit`) / `video_poll` | — | $0.03/s ($0.05/s) |
 | `composite` **D** | `CompositeStage` | — | [`media.py`](src/castrol_pipeline/stages/media.py) `render_card`, `composite` | free |
 | `checks` | `ChecksStage` | — | — | free |
 | `publish` | `PublishStage` | — | [`common/s3.py`](src/castrol_pipeline/common/s3.py) `copy`, `cdn_url` | free |
@@ -101,7 +108,8 @@ still in flight, and billed twice.
 generation, so a revision to the lower-third is an ffmpeg re-encode of media we
 already have — not a regenerated second.
 
-**The avatar prompt drives motion, not just lipsync.** On `kling-avatar-v2` the
+**The avatar prompt drives motion, not just lipsync.** (The backup model's; the
+main model's `SPEAKING_PROMPT` carries the same rules for the picture.) On `kling-avatar-v2` the
 `prompt` field steers expression, head movement and hand gesture; the inherited
 default was literally `"."`, which produced correct lipsync with the hands
 locked at rest. `AVATAR_PROMPT` in
@@ -121,8 +129,7 @@ throughout, and the prompt is the only thing keeping them presentable. The face
 still carries the video.
 
 The prompt text is part of the video `input_hash`, not a version string you can
-forget to bump. Editing it therefore regenerates — at $0.036 per output second
-on standard, for every job that has not completed.
+forget to bump. Editing it therefore regenerates, at full price, every job that has not completed.
 
 ### Storage and URLs
 
@@ -449,6 +456,7 @@ Every path is real. If you are hunting for where something happens, start here.
 | [`0015_job_usage_totals.sql`](supabase/migrations/0015_job_usage_totals.sql) | `job_usage_totals()` — the Jobs heading's exact totals across every page |
 | [`0016_spoken_language.sql`](supabase/migrations/0016_spoken_language.sql) | `jobs.language` and `submissions.language` — which language the voice speaks |
 | [`0017_job_usage_language.sql`](supabase/migrations/0017_job_usage_language.sql) | `language` on `job_usage`, and `job_usage_by_language()` — the counts behind the panel's language filter and Jobs heading |
+| [`0018_spoken_forms.sql`](supabase/migrations/0018_spoken_forms.sql) | `spoken_forms` — how names, workshops and places are spelled for the voice — and the `apimart_text` budget row |
 | [`infra/s3-lifecycle.json`](infra/s3-lifecycle.json) | what expires and when — the 180-day delivery rule |
 | [`infra/README.md`](infra/README.md) | the AWS commands you run by hand, and why the IAM user cannot |
 | [`.env.example`](.env.example) | every variable, documented |
@@ -479,34 +487,33 @@ Full tables, in dollars and rupees, are in
 [`docs/COST_PER_VIDEO.md`](docs/COST_PER_VIDEO.md).
 
 ```
-standard  cost = $0.014  +  seconds x $0.0360        (25s ≈ $0.94)
-pro       cost = $0.014  +  seconds x $0.0720        (25s ≈ $1.82)
-                 ↑ one image        ↑ video + audio $0.00087
+main     cost = $0.04  +  seconds x $0.03        (25s ≈ $0.79)
+backup   cost = $0.04  +  seconds x $0.05        (25s ≈ $1.29)
+                ↑ image, recorded voice, one spelling request
 ```
 
-| Runtime | Standard | Pro |
+| Runtime | Main (muse) | Backup (kling standard) |
 |---:|---:|---:|
-| 20s | $0.751 | $1.471 |
-| 25s | $0.936 | $1.836 |
-| 30s | $1.120 | $2.200 |
+| 20s | $0.64 | $1.04 |
+| 25s | $0.79 | $1.29 |
+| 30s | $0.94 | $1.54 |
 
-The video step is **~96%** of it and bills per output second, so **runtime is
-the only lever that matters**. Audio and image together are ~4%. The provider
+The video step is **~95%** of it and bills per output second, so **runtime is
+the only lever that matters**. Everything else together is ~5%. The provider
 ceils to whole seconds: 24.8s bills as 25s.
 
 `kling/ai-avatar-pro` doubles the total and is the **only way to get 1080p** —
 standard returns 720x1280 whatever it is fed, pro returns 1072x1920, and there
-is no resolution parameter on either. `VIDEO_MODEL_ID` is the whole switch, and
-`Settings.video_is_pro` derives the billing rate from it.
+is no resolution parameter on either. Pro is ruled out (2026-10-06).
+`budget.video_rate_usd` takes the rate from the model id that was sent.
 
-Rates: `gpt-image-2` $0.014/image @2K; video $0.036/output second standard
-and $0.072 pro; voice 1 credit per **character** at 100K credits per $5
+Rates: `gpt-image-2` $0.014/image @2K; video $0.03/output second on the main
+model and $0.05 on the backup; voice 1 credit per **character** at 100K credits per $5
 ($0.00005/char, no block rounding).
 
-`common/budget.py` pins exactly these — corrected in `cf00e4a`, so a
-reservation and an invoice agree and `job_costs` can be quoted. Measured over
-11 real renders: 27–31s billed, avg 29.4s, **$1.0567 per render and $1.093
-all-in per video**. Re-measure after any batch.
+`common/budget.py` pins exactly these. `job_costs` reads low for renders made
+between the avatar model's price rise in November 2026 and 2026-12-31, which
+were recorded at the old $0.036. Re-measure after any batch.
 
 **Caps live in `vendor_limits`; `daily_cost_cap_usd` is the binding one.**
 Migrations `0011` and `0012` set them to $5000 on `kie_video` and $500 on the
@@ -556,7 +563,8 @@ the two disagreeing on *cost* is just refunds, and expected.
 The pipeline runs end to end under the orchestrator against real Supabase, real
 S3 and the real CDN. Every stage is implemented; `USE_STUB_STAGES=true` still
 swaps in deterministic fakes to exercise the DAG without spending. Migrations
-0001–0017 are applied.
+0001–0017 are applied; 0018 goes in before the worker is switched to the
+speaking model.
 
 Verified: seed → prep → composite → checks → publish → deliver on a real job,
 with the delivered CDN URL returning 200. The three paid stages are the same
@@ -590,8 +598,8 @@ Open:
 
 Closed since the last revision:
 
-- **The video rates agree.** `common/budget.py` pins $0.036/$0.072 (`cf00e4a`)
-  and every doc here now matches. `docs/TALKING_HEAD_PIPELINE_REFERENCE.md`
+- **The video rates agree.** `common/budget.py` pins $0.03 and $0.05 and
+  every doc here matches. `docs/TALKING_HEAD_PIPELINE_REFERENCE.md`
   still carries $0.04/s and is correct to: it records what the OTHER BeHooked
   stack measured and is not this pipeline's config. Reconcile against the
   provider dashboard after any batch regardless.
