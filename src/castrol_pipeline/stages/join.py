@@ -13,7 +13,7 @@ Three things show at the join, each measured on real pairs on 2026-12-31:
   * Fine texture refreshes, which a 5-frame fade of what is left hides.
 
 Now and then his hands are somewhere else entirely. No blending hides that;
-`moved_px` measures it, and the video stage remakes part 2.
+`Join.jumped` says so, and the video stage remakes part 2.
 
 Frames are streamed. Holding a part in memory is ~900 MB and the worker has 4 GB.
 """
@@ -34,6 +34,13 @@ FADE_FRAMES = 5
 #: How far the most-moved half a percent of the picture may jump. Real joins
 #: that looked right measured 3 to 33; the one with a hand jump, 60 and up.
 MAX_MOVE_PX = 45.0
+#: How much of the picture may still be wrong once part 2 is bent to fit. Hands
+#: that moved too far to follow come out small in `moved_px` (31 and 34 on two
+#: joins with melting hands, 2026-12-31) and large here: 3.4% and 3.8%, where
+#: twelve good joins were 0.6% or less.
+MAX_MISMATCH = 0.015
+#: A pixel is wrong when a colour is off by more than this, of 255.
+MISMATCH_LEVEL = 40
 
 
 def frames(path: Path) -> Iterator[np.ndarray]:
@@ -68,6 +75,14 @@ class Join:
     @property
     def moved_px(self) -> float:
         return float(np.percentile(np.hypot(self.flow[..., 0], self.flow[..., 1]), 99.5))
+
+    @property
+    def mismatch(self) -> float:
+        return float((np.abs(self.left_over).max(axis=-1) > MISMATCH_LEVEL).mean())
+
+    @property
+    def jumped(self) -> bool:
+        return self.moved_px > MAX_MOVE_PX or self.mismatch > MAX_MISMATCH
 
     def part1(self, frame: np.ndarray) -> np.ndarray:
         h, w = frame.shape[:2]
@@ -109,7 +124,7 @@ def plan(last: np.ndarray, first: np.ndarray) -> Join:
             _grey(last), _grey(first), warp, cv2.MOTION_AFFINE, (3, 200, 1e-6), None, 5
         )
     except cv2.error:
-        # Too different to line up. Leave part 1 as it is; `moved_px` will say so.
+        # Too different to line up. Leave part 1 as it is; `jumped` will say so.
         warp = np.eye(2, 3, dtype=np.float32)
     out = Join(cv2.invertAffineTransform(warp), np.zeros((1, 1, 2)), np.zeros(1))
     matched = out.part1(last)

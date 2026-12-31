@@ -1457,7 +1457,9 @@ fixes it, and one in ten came back with speech that was not ours at all.
   it the same day.
 - **The join is hidden, not cross-faded** (`stages/join.py`): the continuation
   comes back 1.2% narrower and the man a few pixels off. It is done in composite,
-  in the card's encode. Hands that jump (over 45 px) make part 2 again.
+  in the card's encode. Hands that jump make part 2 again (`Join.jumped`): over 45 px, or
+  over 1.5% of the picture still wrong after the bend. Distance alone passed two
+  joins with melting hands on 2026-12-31.
 - **Everything is in local script except the brand**, which is in Latin letters.
   "8" is a word.
 - **Names are spelled by a text model, once**, and kept in `spoken_forms`
