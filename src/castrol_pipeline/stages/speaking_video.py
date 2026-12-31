@@ -190,9 +190,10 @@ class SpeakingVideo:
             else:
                 keep, kept = min(end + TAIL_S, whole), raw
                 before = store.download(str(done[-1]["key"]), work / "before.mp4")
-                moved = join.plan_files(before, raw).moved_px
-                if moved > join.MAX_MOVE_PX:
-                    faults.append({"kind": "jump", "moved_px": round(moved)})
+                joint = join.plan_files(before, raw)
+                if joint.jumped:
+                    faults.append({"kind": "jump", "moved_px": round(joint.moved_px),
+                                   "mismatch_pct": round(joint.mismatch * 100, 1)})
             out: dict[str, Any] = {"faults": faults, "heard": verdict.heard, "keep_s": keep}
             record_event(
                 "video.part_checked",

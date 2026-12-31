@@ -274,7 +274,8 @@ def studio(monkeypatch):
     monkeypatch.setattr(media, "probe_dimensions", lambda p: (720, 1280))
     monkeypatch.setattr(media, "trim_part", lambda src, dst, seconds: dst)
     monkeypatch.setattr(join, "plan_files",
-                        lambda a, b: SimpleNamespace(moved_px=st.moved))
+                        lambda a, b: SimpleNamespace(
+                            moved_px=st.moved, mismatch=0.0, jumped=st.moved > join.MAX_MOVE_PX))
     return st
 
 
@@ -417,7 +418,19 @@ class TestTheJoin:
         assert np.array_equal(j.part2(frame, join.RELAX_FRAMES), frame)
 
     def test_a_still_man_measures_as_still(self):
-        assert join.plan(self._scene(), self._scene()).moved_px < 2
+        j = join.plan(self._scene(), self._scene())
+        assert j.moved_px < 2 and j.mismatch == 0 and not j.jumped
+
+    @pytest.mark.parametrize(("moved", "share", "jumped"), [
+        (34.4, 0.038, True), (31.7, 0.034, True), (60.0, 0.0, True), (13.5, 0.006, False),
+    ])
+    def test_a_short_jump_that_cannot_be_bent_is_still_a_jump(self, moved, share, jumped):
+        # The first two are real joins with melting hands that distance passed.
+        left = np.zeros((100, 100, 3), np.float32)
+        left.reshape(-1, 3)[: round(share * 10_000)] = 200
+        j = join.Join(np.eye(2, 3), np.dstack([np.full((100, 100), moved), np.zeros((100, 100))]),
+                      left)
+        assert j.jumped is jumped
 
 
 # --------------------------------------------------------------- the backup --
