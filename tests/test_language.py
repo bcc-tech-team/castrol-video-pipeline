@@ -209,8 +209,9 @@ class TestVernacularHashes:
 
 @pytest.fixture
 def quiet(monkeypatch):
-    """PrepStage records an event; keep it off the database."""
+    """PrepStage records an event and looks up spellings; keep both off the database."""
     monkeypatch.setattr(real, "record_event", lambda *a, **kw: None)
+    monkeypatch.setattr(real.spoken_forms, "resolve", lambda lang, slots, *, job_id: slots)
 
 
 def _settings(monkeypatch, **kw):

@@ -237,6 +237,14 @@ class TestTheBackup:
         assert self.stage._model(_ctx(local=None)) == KLING
         assert real.PrepStage()._local_script(_ctx(), get_language("hi")) is None
 
+    def test_prep_writes_the_local_script_beside_the_recorded_one(self, monkeypatch):
+        monkeypatch.setattr(real, "record_event", lambda *a, **k: None)
+        monkeypatch.setattr(spoken_forms, "resolve", lambda lang, slots, *, job_id: {
+            "name": "राजू", "workshop": "शेट्टी मोटर्स", "place": "अंधेरी"})
+        meta = real.PrepStage().run(_ctx()).meta
+        assert meta["local_script"].startswith(HINDI) and "अंधेरी" in meta["local_script"]
+        assert "Raju" in meta["spoken_text"]
+
     def test_which_failures_it_is_for(self):
         assert StageErrorCode.BUDGET_EXHAUSTED not in orchestrator.VIDEO_BACKUP_CODES
         assert StageErrorCode.INTERNAL not in orchestrator.VIDEO_BACKUP_CODES
