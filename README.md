@@ -563,8 +563,7 @@ the two disagreeing on *cost* is just refunds, and expected.
 The pipeline runs end to end under the orchestrator against real Supabase, real
 S3 and the real CDN. Every stage is implemented; `USE_STUB_STAGES=true` still
 swaps in deterministic fakes to exercise the DAG without spending. Migrations
-0001–0017 are applied; 0018 goes in before the worker is switched to the
-speaking model.
+0001–0018 are applied.
 
 Verified: seed → prep → composite → checks → publish → deliver on a real job,
 with the delivered CDN URL returning 200. The three paid stages are the same

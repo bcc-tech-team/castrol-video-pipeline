@@ -801,9 +801,8 @@ keyed on the file's name so a re-run cannot claim a second apply. It did not
 always: 0001–0003 were registered by the Supabase tooling and 0004–0005 were
 not, and a HALF-populated ledger is worse than none, because `supabase db push`
 reads it and would treat applied migrations as pending. Both were backfilled;
-0001–0017 are applied and registered. **0018 must be applied before
-`VIDEO_MODEL_ID=muse/video-2-0` is set on the worker**: without it every prep
-fails on the missing table.
+0001–0018 are applied and registered. A fresh database needs 0018 before
+`VIDEO_MODEL_ID=muse/video-2-0`: without it every prep fails on the missing table.
 
 ### AWS
 
@@ -1532,7 +1531,7 @@ a deploy. The review gate that removes is real — see the Docker / CI section.
 **The pipeline runs end to end under the orchestrator** against real Supabase,
 real S3 and the real CDN. All eight stages are implemented in
 `stages/real.py`; `USE_STUB_STAGES=true` still swaps in deterministic fakes to
-exercise the DAG without spending. Migrations 0001–0017 are applied.
+exercise the DAG without spending. Migrations 0001–0018 are applied.
 
 Verified on a real job: seed → prep → composite → checks → publish → deliver,
 with the delivered CDN URL returning 200. The three paid stages are the same
