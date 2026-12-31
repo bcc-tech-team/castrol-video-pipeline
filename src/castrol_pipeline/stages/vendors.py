@@ -202,12 +202,20 @@ def voice_tts(
 #: The clean-shaven sentence is there so the instruction cannot be read as a
 #: reason to add hair that the reference photo does not have.
 #:
+#: v4 (2026-12-23) takes the HEAD SIZE from the plate. v1-v3 asked for the
+#: mechanic's own "proportions", and the only place to read those was a
+#: close-up selfie, where the face fills the frame and the lens is near enough
+#: to enlarge it. So the model drew a selfie-sized head on the plate's body.
+#: "Same head position" did not stop it: that says where the head is, not how
+#: big. The photo now supplies what he looks like, and the first image supplies
+#: how large his head is. Face shape is still his: a broad face stays broad.
+#:
 #: Unlike AVATAR_PROMPT this text is hashed by VERSION, not by its own bytes,
 #: so editing it does nothing until config.image_prompt_version is bumped.
 _PROMPT_PRESERVE = """\
 Reproduce this image EXACTLY as-is. Same camera framing, same crop, same \
-subject scale, same head position, same shoulder line, same belt line, same \
-pose, same hand position, same background, same lighting, same uniform \
+subject scale, same head size and position, same shoulder line, same belt \
+line, same pose, same hand position, same background, same lighting, same uniform \
 geometry, the Castrol mark on the chest panel and the Castrol MAGNATEC \
 overhead banner, identical in placement, size and colour. The chest panel's \
 Castrol mark is the uniform's only branding, and the sleeves are plain.
@@ -215,11 +223,18 @@ Castrol mark is the uniform's only branding, and the sleeves are plain.
 Make EXACTLY ONE change: replace the person with the person in the second \
 reference image. It is that person standing there, not the first person \
 wearing their face - so carry over their face, apparent age, ethnicity, skin \
-tone, facial hair, body build, proportions and posture, and keep all of it \
-consistent with one another throughout the frame. Their HANDS, wrists and \
+tone, facial hair, body build and posture, and keep all of it consistent with \
+one another throughout the frame. Their HANDS, wrists and \
 forearms are theirs too: the age, skin tone, thickness and hair of the hands \
 must match that same person, not the hands in the first image. Keep their \
 eyeglasses if they wear any.
+
+The second reference image is a close-up taken near the lens, so it shows what \
+he looks like, not how large his head is. Take the size of his head from the \
+first image: from chin to brow and from ear to ear, his face takes up the same \
+space in the frame as the first person's face does. His head, neck and \
+shoulders are in the natural proportion of a grown man photographed standing, \
+full figure, from several metres away. He keeps his own face shape at that size.
 
 The result is an ordinary, unretouched photograph of an ordinary man. Render \
 his skin as real skin, with its own texture, pores, lines and marks, and \
@@ -264,7 +279,7 @@ frame all come from the first image and do not change.\
 
 _PROMPT_CONSTRAIN = """\
 Do not reframe. Do not zoom. Do not move or rescale the subject within the \
-frame. Do not redesign, restyle, idealise or beautify anything. Do not \
+frame. Do not enlarge the head. Do not redesign, restyle, idealise or beautify anything. Do not \
 smooth, airbrush or even out the skin. Do not tidy, trim, thin, reshape or \
 fill in the facial hair. Do not invent new text, logos or branding.\
 """

@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     # for the outline, edge, density, patchiness and grey by name, for skin
     # with its own texture, and blocks smoothing and tidying in the constrain
     # half. Bumping is what makes an open job regenerate instead of skip.
-    image_prompt_version: str = "v3"
+    image_prompt_version: str = "v4"
     # v2: full-width band, address and phone on one contact line, fixed rect
     # with the type scaled to fit. In the composite input_hash, so bumping it
     # re-renders and re-burns every open job. That is free — the composite

@@ -684,6 +684,19 @@ placed after `Constrain` it would read as a second edit and contradict
 `Make EXACTLY ONE change`, the self-argument invariant 29 records degrading the
 avatar prompt.
 
+**v4 (2026-12-23) takes the head size from the plate.** Some mechanics came
+back with a large face on a small body. The CHANGE half asked for the person's
+own "proportions", and the only photo of him is a close-up selfie, where the
+face fills the frame and a near lens enlarges it further. "Same head position"
+said where the head goes, never how big. The prompt no longer asks for
+proportions: the photo supplies what he looks like, the plate supplies how large
+his head is, and the CONSTRAIN half says not to enlarge it. Measured on 219
+finished videos, the median face was about 6% wider than the plate's and roughly
+one in eight read 20% or more wider. That count is approximate, because the
+face detector used overstates some of them. Checked on 2026-12-24 on five
+real photos, image step only: the four oversized heads came back at the plate's
+size with the likeness kept, and one that was already right did not change size.
+
 The single-word mark also survives the avatar model's per-frame redraw, which
 the two-line one never did: nine of nine renders on 2026-09-14 read a clean
 `Castrol` where every earlier render smeared `Castrol MAGNAT..`. Months of that
