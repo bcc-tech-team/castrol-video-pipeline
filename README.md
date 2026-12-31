@@ -48,7 +48,7 @@ a video that gets shared around.
   voice provider   image provider, gpt-image-2 @2K
   sonic-3.6        person replacement on the plate
         └───────┬───────┘
-  [C] video    muse/video-2-0, speaks the script (3-9 MIN)    $0.03 / second
+  [C] video    muse/video-2-0, two parts, checked (7-20 MIN)  $0.03 / second
         │      backup: kling-avatar-standard lip-syncs A      $0.05 / second
         │
   [D] composite  Pillow + ffmpeg, burn in the lower-third      free
@@ -62,8 +62,11 @@ a video that gets shared around.
 
 A and B are independent and run ahead. C is the bottleneck and ~95% of the cost.
 
-**C speaks for itself.** It gets the script in the language's own script and a
-10-12s sample of the voice, and makes the speech and the lips together. A's
+**C speaks for itself, in two parts.** It gets the script in the language's own
+script and a 10-12s sample of the voice, and makes the speech and the lips
+together: ~15s, then a continuation of it, because in one long take it garbles
+words. Each part is transcribed and checked, a wrong one is made again, and one
+that stays wrong is held, never sent. D hides the join. A's
 recording sets how long the take is, and is what the backup model lip-syncs when
 the main one refuses a job or keeps failing on it. Why, and the rules that came
 out of testing it: CLAUDE.md, invariant 36.

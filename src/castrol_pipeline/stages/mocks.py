@@ -21,12 +21,14 @@ The guards that stop a rehearsal mixing with a real run live in `dryrun.py`.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
 import subprocess
 import tempfile
 import threading
 import time
 from bisect import bisect_right
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -45,7 +47,7 @@ from ..common.errors import (
 )
 from ..common.events import record_event
 from ..common.s3 import get_storage, job_key
-from ..config import get_settings
+from ..config import get_settings, speaks_script
 from ..prep.script import Language
 from . import media
 from .base import AssetKind, AsyncSubmission, JobContext, PipelineStage, StageResult
@@ -58,10 +60,15 @@ from .real import (
     _plate_row,
     _spoken_text,
 )
+from .speaking_video import SpeakingVideo
+from .speech_check import Verdict
 
 #: Written to `stage_runs.vendor` by every mock submit. The launch guard looks
 #: for it: a real run refuses to start while any row carries it.
 MOCK_VENDOR = "mock"
+
+#: Tells two mock tasks of one job in one second apart.
+_TASK_NUMBER = itertools.count(1)
 
 #: Measured, not guessed: the real ~80-word script rendered at 27.47s.
 WORDS_PER_SECOND = 2.9
@@ -392,8 +399,73 @@ class MockPrep(PrepStage):
         return slots
 
 
+class MockSpeaking(SpeakingVideo):
+    """The spoken video's two parts, takes and checks, with no provider in them."""
+
+    _vendor = MOCK_VENDOR
+
+    def _recorded(self, model_id: str) -> str:
+        return f"mock:{model_id}"
+
+    def _reserve(self, cost: Decimal, seconds: Decimal) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def _link(self, key: str) -> str:
+        return key  # nobody fetches it, and local storage has no URLs
+
+    def _need_sample(self, key: str, ctx: JobContext) -> None:
+        return None
+
+    def _send(self, ctx: JobContext, image_url: str, voice_url: str, **kw: Any) -> str:
+        _fail_at_submit(ctx, PipelineStage.VIDEO)
+        VIDEO_PROVIDER.request("submit")
+        if VIDEO_PROVIDER.in_windows(get_settings().mock_no_credits_windows):
+            raise VendorOutOfCredits("[mock] video provider 402: Credits insufficient")
+        return f"{_task_id(PipelineStage.VIDEO, ctx)}-{next(_TASK_NUMBER)}"
+
+    def _result_url(self, task_id: str, ctx: JobContext) -> str | None:
+        VIDEO_PROVIDER.request("poll")
+        kind = _failure(ctx, PipelineStage.VIDEO)
+        if render_500(task_id) and _age_s(task_id) >= MOCK_500_AFTER_S:
+            raise VendorUnavailable(
+                "[mock] video provider fail: 500 internal error, please try again later")
+        if kind == "VENDOR_TIMEOUT" or _age_s(task_id) < get_settings().mock_video_seconds:
+            return None
+        if kind == "VENDOR_REJECTED":
+            raise VendorRejected("[mock] video: provider rejected the render")
+        return task_id
+
+    def _fetch(self, url: str, dst: Path, ctx: JobContext, params: dict[str, Any]) -> Path:
+        """The edited frame held still over a tone that ends before the picture
+        does, as speech does: the mock voice is silent, and silence is trimmed."""
+        i = len(ctx.run_state.get("parts") or [])
+        store = get_storage()
+        image = store.download(ctx.upstream_key(PipelineStage.IMAGE), dst.with_suffix(".png"))
+        seconds = params["parts"][i]["seconds"]
+        _ffmpeg(
+            ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(image),
+             "-f", "lavfi", "-i", f"sine=frequency=220:duration={seconds - 1.4}",
+             "-t", str(seconds),
+             "-vf", "scale=720:1280,format=yuv420p", "-r", str(media.SPEAKING_FPS),
+             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
+             "-af", "apad", "-c:a", "aac", "-ar", "48000", str(dst)],
+            "mock video part",
+        )
+        dst.with_suffix(".take").write_text(url)
+        return dst
+
+    def _judge(self, video: Path, work: Path, lang: Any, script: str) -> Verdict:
+        take = video.with_suffix(".take").read_text()
+        digest = hashlib.sha256(f"speech:{take}".encode()).digest()
+        bad = int.from_bytes(digest[:4], "big") % 100 < get_settings().mock_bad_speech_percent
+        faults = [{"kind": "garbled", "script": "[mock]", "heard": "[mock]"}] if bad else []
+        return Verdict(ok=not bad, heard="[mock]", faults=faults)
+
+
 class MockVideo(VideoStage):
     """The edited frame held still over the audio, at the tier's real size."""
+
+    speaking = MockSpeaking()
 
     def _refused(self, ctx: JobContext) -> bool:
         """An injected refusal is the main model's; the backup takes the job."""
@@ -405,13 +477,16 @@ class MockVideo(VideoStage):
         if not duration_ms:
             raise StageFailure("[mock] audio duration missing",
                                code=StageErrorCode.ASSET_MISSING)
+        model_id = self._model(ctx)
+        if speaks_script(model_id):
+            return self.speaking.submit(
+                ctx, model_id, self._params_for(ctx, model_id), dict(ctx.run_state))
         _fail_at_submit(ctx, self.name)
         VIDEO_PROVIDER.request("submit")  # where the real HTTP call would be
         if VIDEO_PROVIDER.in_windows(s.mock_no_credits_windows):
             raise VendorOutOfCredits("[mock] video provider 402: Credits insufficient")
         seconds = Decimal(str(duration_ms)) / 1000
         billed = Decimal(math.ceil(seconds))
-        model_id = self._model(ctx)
         task_id = _task_id(self.name, ctx)
         record_event("video.submitted", job_id=ctx.job_id, stage=str(self.name),
                      mock=True, vendor_task_id=task_id, billed_seconds=float(billed),
@@ -431,8 +506,14 @@ class MockVideo(VideoStage):
         dry = VIDEO_PROVIDER.in_windows(get_settings().mock_no_credits_windows)
         return 0.0 if dry else 10_000.0
 
-    def poll(self, vendor_task_id: str, ctx: JobContext) -> StageResult | None:
+    def poll(
+        self, vendor_task_id: str, ctx: JobContext
+    ) -> StageResult | AsyncSubmission | None:
         s = get_settings()
+        model_id = self._model(ctx)
+        if speaks_script(model_id):
+            return self.speaking.poll(
+                vendor_task_id, ctx, model_id, self._params_for(ctx, model_id))
         VIDEO_PROVIDER.request("poll")
         kind = _failure(ctx, self.name)
         if render_500(vendor_task_id) and _age_s(vendor_task_id) >= MOCK_500_AFTER_S:

@@ -174,6 +174,13 @@ def unavailable_delay(attempts: int) -> int | None:
 # ------------------------------------------------------------------ context --
 
 
+def _run_state(run: dict[str, Any]) -> dict[str, Any]:
+    """What `AsyncSubmission.state` left on this run's row."""
+    params = run.get("params")
+    state = params.get("state") if isinstance(params, dict) else None
+    return dict(state) if isinstance(state, dict) else {}
+
+
 def _result_of(run: dict[str, Any]) -> dict[str, Any]:
     params = run.get("params") or {}
     return params.get("result", {}) if isinstance(params, dict) else {}
@@ -1045,6 +1052,7 @@ def execute_one(
                                  reason=f"{stage}: no request slot this tick")
                 return False
             ctx = load_context(job_id)
+            ctx.run_state = _run_state(run)
             outcome = impl.run(ctx)
 
             if isinstance(outcome, AsyncSubmission):
@@ -1058,6 +1066,7 @@ def execute_one(
                     cost_usd=outcome.cost_usd,
                     billed_seconds=outcome.billed_seconds,
                     billed_units=outcome.billed_units,
+                    state=outcome.state,
                 )
                 log.info("stage.submitted", vendor_task_id=outcome.vendor_task_id)
                 _note_submit(stage)
@@ -1275,7 +1284,28 @@ def poll_once(*, limit: int = 100, job_id: str | None = None) -> int:
         with job_context(job_id, stage=str(stage), run_id=str(run["id"])):
             try:
                 ctx = load_context(job_id)
+                ctx.run_state = _run_state(run)
                 result = impl.poll(str(run["vendor_task_id"]), ctx)
+                if isinstance(result, AsyncSubmission):
+                    # The next task of the same run: part 2 after part 1, or a
+                    # part again. `mark_running` restarts the overdue clock.
+                    db.mark_running(
+                        str(run["id"]),
+                        vendor=result.vendor,
+                        vendor_task_id=result.vendor_task_id,
+                        model_id=result.model_id,
+                        cost_usd=result.cost_usd,
+                        billed_seconds=result.billed_seconds,
+                        billed_units=result.billed_units,
+                        state=result.state,
+                    )
+                    if first_look:
+                        _record_outcome(stage, failed=False)
+                    _note_submit(stage)
+                    with _LAST_POLLED_LOCK:
+                        _VERDICT_TAKEN.discard(str(run["id"]))
+                    log.info("stage.next_task", vendor_task_id=result.vendor_task_id)
+                    continue
                 if result is None:
                     if first_look:
                         # Rendering, not refused: the provider took the work.

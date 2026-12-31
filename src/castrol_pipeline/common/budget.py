@@ -56,6 +56,8 @@ USD_PER_VIDEO_SECOND_PRO = Decimal("0.10")        # kling/ai-avatar-pro
 #: One spelling request, rounded UP from ~400 tokens in and ~150 out. At most
 #: one per job, and none for a name, workshop and place already seen.
 USD_PER_TEXT_CALL = Decimal("0.005")
+#: Transcribing one ~15s part for the speech check, rounded UP.
+USD_PER_TRANSCRIPT = Decimal("0.005")
 
 #: The video provider reports its balance in its own credits. It publishes the
 #: speaking model as "6 credits ($0.03)" a second, which is 200 per USD. The

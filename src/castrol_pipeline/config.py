@@ -120,7 +120,14 @@ class Settings(BaseSettings):
     # backup, and the job fails for a person instead.
     video_backup_model_id: str = "kling/ai-avatar-standard"
     # Which clip per language the voice is copied from (s3.voice_sample_key).
-    voice_sample_version: str = "v1"
+    # v2 (2026-12-31): the Hindi and Telugu clips of v1 spoke the product line
+    # itself, which is the line the model then stumbled on.
+    voice_sample_version: str = "v2"
+    # How many times each half of a spoken video may be made before a video
+    # whose words are still wrong is held for a person. ~$0.45 a take.
+    speech_max_takes: int = Field(default=3, ge=1)
+    # Parts downloaded, transcribed and checked at once, beside the polling.
+    speech_check_workers: int = Field(default=4, ge=1)
     # Spells names, workshops and places in local script, on the image
     # provider's account (prep/spoken_forms.py).
     text_model_id: str = "claude-sonnet-5-6"
@@ -275,6 +282,9 @@ class Settings(BaseSettings):
     mock_render_500_percent: int = Field(default=0, ge=0, le=100)
     #: Stretches during which EVERY mock render fails with a 500: an outage.
     mock_outage_windows: str = ""
+    #: Percent of mock spoken PARTS that say the script wrongly. Per take, so
+    #: making the part again can fix it, as it did for the real ones.
+    mock_bad_speech_percent: int = Field(default=0, ge=0, le=100)
 
     # The deliver stage POSTs a real URL to the client's real webhook, which is
     # the one irreversible action in the pipeline. It stays OFF and logs what it

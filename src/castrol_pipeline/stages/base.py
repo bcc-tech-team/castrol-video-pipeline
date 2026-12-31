@@ -108,6 +108,11 @@ class JobContext:
     #: exists for. VideoStage reads it to decide which model makes this job.
     failed_video_inputs: frozenset[str] = frozenset()
 
+    #: Where the run being executed or polled had got to, for a stage that
+    #: takes more than one vendor task (`AsyncSubmission.state`). Set by the
+    #: orchestrator from the run's own row.
+    run_state: dict[str, Any] = field(default_factory=dict)
+
     #: The raw export row, for the prep hash.
     raw: dict[str, Any] = field(default_factory=dict)
 
@@ -175,6 +180,14 @@ class AsyncSubmission:
     billed_seconds: Decimal | None = None
     billed_units: Decimal | None = None
 
+    #: For a stage that needs several vendor tasks in turn. `poll` may return
+    #: another AsyncSubmission instead of a result: the run stays `running` on
+    #: the new task, with this kept on its row and handed back as
+    #: `JobContext.run_state` - on the next poll, and on a retry, so a failure
+    #: at the second task does not pay for the first one again. The cost
+    #: figures must then cover every task of the run so far.
+    state: dict[str, Any] | None = None
+
 
 @runtime_checkable
 class Stage(Protocol):
@@ -185,6 +198,9 @@ class Stage(Protocol):
 
     def run(self, ctx: JobContext) -> StageResult | AsyncSubmission: ...
 
-    def poll(self, vendor_task_id: str, ctx: JobContext) -> StageResult | None:
-        """Async stages only. None means still in flight."""
+    def poll(
+        self, vendor_task_id: str, ctx: JobContext
+    ) -> StageResult | AsyncSubmission | None:
+        """Async stages only. None means still in flight; an AsyncSubmission,
+        that the work goes on in another task."""
         ...

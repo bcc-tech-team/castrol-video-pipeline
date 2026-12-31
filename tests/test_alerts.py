@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -115,7 +116,7 @@ class TestWhatRaisesThem:
                 raise VendorOutOfCredits("402")
 
         monkeypatch.setattr(orchestrator, "get_stage_registry", lambda: {S.VIDEO: Video()})
-        monkeypatch.setattr(orchestrator, "load_context", lambda j: object())
+        monkeypatch.setattr(orchestrator, "load_context", lambda j: SimpleNamespace())
         monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
         monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)
         monkeypatch.setattr(orchestrator.db, "count_in_flight", lambda s: 0)

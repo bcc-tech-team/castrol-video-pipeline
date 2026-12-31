@@ -11,7 +11,9 @@ client review, and two copies of it would drift on the first change.
 
 from __future__ import annotations
 
+import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -343,6 +345,88 @@ def audio_stream_duration_seconds(path: Path) -> float | None:
         return float(out.stdout.strip().splitlines()[0])
     except (ValueError, IndexError):
         return None
+
+
+def speech_mp3(video: Path, out: Path) -> Path:
+    """A video's sound, small and mono: what the speech check transcribes."""
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vn", "-ac", "1",
+          "-ar", "16000", "-b:a", "64k", str(out)], "extract speech")
+    return out
+
+
+def speech_end_seconds(video: Path) -> float:
+    """When the last word ends: where the silence that runs to the end starts.
+
+    The whole length if there is no such silence. -35 dB is the room tone the
+    video model leaves after a line.
+    """
+    whole = probe_duration_seconds(video)
+    err = _run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(video), "-af",
+                "silencedetect=noise=-35dB:d=0.2", "-f", "null", "-"], "find silence").stderr
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", err)]
+    ends = [float(x) for x in re.findall(r"silence_end: (-?[\d.]+)", err)]
+    if not starts:
+        return whole
+    runs_to_end = len(ends) < len(starts) or ends[-1] >= whole - 0.1
+    return max(starts[-1], 0.0) if runs_to_end else whole
+
+
+#: The video model's frame rate, which its continuations require of their input.
+SPEAKING_FPS = 24
+
+
+def trim_part(video: Path, out: Path, *, seconds: float) -> Path:
+    """The first `seconds` of a part, cut on a frame.
+
+    Fast and nearly lossless rather than small: it is continued from and then
+    re-encoded once with the card, and this runs beside the polling.
+    """
+    cut = round(seconds * SPEAKING_FPS) / SPEAKING_FPS
+    _run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-t", f"{cut:.4f}",
+          "-c:v", "libx264", "-crf", "10", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+          "-r", str(SPEAKING_FPS), "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+          "-movflags", "+faststart", str(out)], "trim part")
+    return out
+
+
+def composite_parts(
+    frames: Iterable[Any], part1: Path, part2: Path, card: Path, out: Path,
+    *, size: tuple[int, int], part2_seconds: float,
+) -> Path:
+    """Burn the card onto a video made in two parts, in ONE encode.
+
+    `frames` is the joined picture (`join.joined`), already cut to length. The
+    encoder settings are `composite`'s, for the reasons given there.
+    """
+    sound = (
+        "[1:a]aresample=48000[a];"
+        f"[2:a]aresample=48000,atrim=0:{part2_seconds:.4f},asetpts=PTS-STARTPTS[b];"
+        "[a][b]concat=n=2:v=0:a=1[s]"
+    )
+    cmd = ["ffmpeg", "-y", "-loglevel", "error",
+           "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}",
+           "-r", str(SPEAKING_FPS), "-i", "-",
+           "-i", str(part1), "-i", str(part2), "-i", str(card),
+           "-filter_complex", f"[0:v][3:v]overlay=0:0[v];{sound}",
+           "-map", "[v]", "-map", "[s]",
+           "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None and proc.stderr is not None
+    try:
+        for frame in frames:
+            proc.stdin.write(frame.tobytes())
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass  # ffmpeg has already said why, below
+    except BaseException:
+        proc.kill()
+        raise
+    err = proc.stderr.read().decode(errors="replace")
+    if proc.wait() != 0:
+        raise StageFailure(f"composite of two parts failed: {err.strip()[:500]}",
+                           code=StageErrorCode.FFMPEG_FAILED)
+    return out
 
 
 def composite(video: Path, card: Path, out: Path) -> Path:

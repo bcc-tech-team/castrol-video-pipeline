@@ -342,6 +342,29 @@ def text_complete(prompt: str, *, model_id: str) -> str:
         ) from None
 
 
+def transcribe(audio: Path, *, language: str, model_id: str) -> str:
+    """What is said in a short recording, on the image provider's account."""
+    try:
+        with httpx.Client(timeout=120.0) as c:
+            r = c.post(
+                f"{_image_base()}/audio/transcriptions",
+                headers=_image_headers(),
+                files={"file": (audio.name, audio.read_bytes(), "audio/mpeg")},
+                data={"model": model_id, "language": language},
+            )
+    except httpx.TransportError as exc:
+        raise VendorUnavailable(f"transcriber unreachable: {exc}") from exc
+    if r.status_code >= 500:
+        raise VendorUnavailable(f"transcriber: HTTP {r.status_code}")
+    j = _body(r, "transcriber")
+    body = j["data"] if isinstance(j.get("data"), dict) else j
+    if not isinstance(body.get("text"), str):
+        raise StageFailure(
+            f"transcriber gave no text: {json.dumps(j)[:300]}", code=StageErrorCode.INTERNAL
+        )
+    return " ".join(body["text"].split())
+
+
 def image_submit(
     plate_url: str,
     photo_url: str,
@@ -548,37 +571,75 @@ SPEAKING_PROMPT = (
     "and no other voices."
 )
 
+#: Part 2, given part 1 as `previous_video`. It returns only the new footage.
+CONTINUE_PROMPT = (
+    "Continue the previous video seamlessly, as the same continuous shot from "
+    "the same fixed camera, no cuts. The same man from @Image1 is alone in the "
+    "frame and keeps speaking directly to camera. Relaxed and natural, with a "
+    "warm, engaged face, and a steady head that stays level and facing camera "
+    "with only slight natural movement. His hands stay low and mostly still, "
+    "one on each side of his body, apart from each other. The uniform, "
+    "branding, framing and background stay unchanged, with the garage behind "
+    "him still.\n\n"
+    "The man from @Image1 keeps speaking {language} with the voice of @Audio1 "
+    'and says, word for word: "{script}"\n\n'
+    "He says these words once, at an even pace, with his lips in sync, then "
+    "stays quiet and keeps looking at the camera. No music and no other voices."
+)
+
 #: The speaking model's length, which it is TOLD (the avatar model takes its
 #: length from the audio). Whole seconds, and nothing outside this is accepted.
 SPEAKING_MIN_SECONDS = 4
 SPEAKING_MAX_SECONDS = 30
 
 
-def speaking_seconds(audio_seconds: float) -> int:
-    """How long a take to ask for: the recorded voice's length, rounded up.
+#: On top of the recording's share, so the last word is never cut off.
+SPEAKING_SPARE_SECONDS = 1.0
+
+
+def speaking_seconds(audio_seconds: float, parts: tuple[str, ...]) -> list[int]:
+    """How long to ask for each part of a script.
 
     The recording is the same script in the same voice, so it is the best
-    measure there is of how long the line takes. 4 of 870 Hindi jobs ran just
-    over 30s (30.3 at most); those are asked for in 30.
+    measure there is of how long the whole takes; each part gets its share by
+    length, plus a second. What is not spoken in is trimmed at the join.
     """
-    return min(max(math.ceil(audio_seconds), SPEAKING_MIN_SECONDS), SPEAKING_MAX_SECONDS)
+    whole = sum(len(p) for p in parts) or 1
+    return [
+        min(max(math.ceil(audio_seconds * len(p) / whole + SPEAKING_SPARE_SECONDS),
+                SPEAKING_MIN_SECONDS), SPEAKING_MAX_SECONDS)
+        for p in parts
+    ]
 
 
 def speaking_submit(
-    image_url: str, voice_url: str, *, model_id: str, prompt: str, seconds: int
+    image_url: str,
+    voice_url: str,
+    *,
+    model_id: str,
+    prompt: str,
+    seconds: int,
+    previous_url: str | None = None,
 ) -> str:
-    """Submit a render the model voices itself. Returns a task id. 3-9 minutes."""
+    """Submit a render the model voices itself. Returns a task id. 3-9 minutes.
+
+    With `previous_url` it continues that clip and returns only what follows.
+    """
+    body: dict[str, Any] = {
+        "prompt": prompt,
+        "reference_images": [image_url],
+        "reference_audios": [voice_url],
+        "ratio": "9:16",
+        "resolution": "720p",
+        "duration": seconds,
+    }
+    if previous_url:
+        body["previous_video"] = previous_url
     with httpx.Client(timeout=120.0) as c:
         r = c.post(
             f"{_video_base()}/api/v1/jobs/createTask",
             headers=_video_headers(),
-            json={"model": model_id,
-                  "input": {"prompt": prompt,
-                            "reference_images": [image_url],
-                            "reference_audios": [voice_url],
-                            "ratio": "9:16",
-                            "resolution": "720p",
-                            "duration": seconds}},
+            json={"model": model_id, "input": body},
         )
     j = _body(r, "video provider submit")
     if j.get("code") != 200:

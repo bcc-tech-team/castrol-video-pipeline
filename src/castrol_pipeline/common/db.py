@@ -241,6 +241,7 @@ def mark_running(
     cost_usd: Any = None,
     billed_seconds: Any = None,
     billed_units: Any = None,
+    state: dict[str, Any] | None = None,
 ) -> None:
     """Async submit: record the task id, the spend, and release the worker.
 
@@ -267,6 +268,7 @@ def mark_running(
                cost_usd = %(cost)s,
                billed_seconds = %(seconds)s,
                billed_units = %(units)s,
+               params = coalesce(%(state)s::jsonb, params),
                started_at = now()
          WHERE id = %(id)s;
         """,
@@ -278,6 +280,7 @@ def mark_running(
             "cost": cost_usd,
             "seconds": billed_seconds,
             "units": billed_units,
+            "state": psycopg.types.json.Jsonb({"state": state}) if state else None,
         },
     )
 
@@ -352,7 +355,22 @@ def mark_failed(
                    -- exception (migration 0013). Only a run that actually
                    -- reserved something is marked, so a free stage stays false
                    -- and `job_costs` has nothing to subtract.
-                   refunded = (cost_usd IS NOT NULL AND cost_usd > 0)
+                   --
+                   -- A spoken video is several vendor tasks in one run. The
+                   -- ones the provider FINISHED were charged and stay charged,
+                   -- so only the task that failed comes off. A failed speech
+                   -- check is our verdict on a finished task: all of it stays.
+                   refunded = (cost_usd > 0 AND %(code)s <> 'SPEECH_CHECK_FAILED'
+                               AND coalesce((params->'state'->>'spent_usd')::numeric, 0) = 0)
+                              IS TRUE,
+                   cost_usd = CASE
+                       WHEN %(code)s <> 'SPEECH_CHECK_FAILED'
+                            AND (params->'state'->>'spent_usd')::numeric > 0
+                       THEN (params->'state'->>'spent_usd')::numeric ELSE cost_usd END,
+                   billed_seconds = CASE
+                       WHEN %(code)s <> 'SPEECH_CHECK_FAILED'
+                            AND (params->'state'->>'spent_usd')::numeric > 0
+                       THEN (params->'state'->>'spent_s')::numeric ELSE billed_seconds END
              WHERE id = %(id)s;
             """,
             {"id": run_id, "code": error_code, "msg": error_message},

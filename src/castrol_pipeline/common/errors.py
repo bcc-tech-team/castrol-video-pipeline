@@ -58,6 +58,10 @@ class StageErrorCode(StrEnum):
     #: holding by itself: approval is in the prep hash (invariant 34), so the
     #: day the client's script lands, these jobs reschedule.
     SCRIPT_NOT_APPROVED = "SCRIPT_NOT_APPROVED"
+    #: The video model said the script wrongly in every take it was given.
+    #: Terminal and NOT handed to the backup model: the video is held for a
+    #: person, who corrects a spelling and retries it.
+    SPEECH_CHECK_FAILED = "SPEECH_CHECK_FAILED"
     INTERNAL = "INTERNAL"
 
 
@@ -98,6 +102,7 @@ TERMINAL_STAGE_ERRORS: frozenset[StageErrorCode] = frozenset(
         StageErrorCode.BUDGET_EXHAUSTED,
         StageErrorCode.VENDOR_REJECTED,
         StageErrorCode.SCRIPT_NOT_APPROVED,
+        StageErrorCode.SPEECH_CHECK_FAILED,
     }
 )
 

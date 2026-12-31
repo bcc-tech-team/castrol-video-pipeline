@@ -9,6 +9,7 @@ which raised VendorRejected - terminal - so one burst killed jobs outright.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -191,7 +192,7 @@ def harness(monkeypatch):
 
     monkeypatch.setattr(orchestrator, "record_event",
                         lambda name, **kw: calls["events"].append((name, kw)))
-    monkeypatch.setattr(orchestrator, "load_context", lambda job_id: object())
+    monkeypatch.setattr(orchestrator, "load_context", lambda job_id: SimpleNamespace())
     monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
     monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)
     monkeypatch.setattr(orchestrator.db, "release_claim",

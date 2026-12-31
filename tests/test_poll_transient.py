@@ -13,6 +13,7 @@ from the vendor is still a failure.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -44,7 +45,7 @@ def _drive(monkeypatch, raise_exc: BaseException) -> list[dict]:
     monkeypatch.setattr(orchestrator.db, "fetch_all", lambda *a, **k: [run])
     monkeypatch.setattr(orchestrator.db, "mark_failed",
                         lambda run_id, **kw: failed.append({"id": run_id, **kw}))
-    monkeypatch.setattr(orchestrator, "load_context", lambda job_id: object())
+    monkeypatch.setattr(orchestrator, "load_context", lambda job_id: SimpleNamespace())
     monkeypatch.setattr(orchestrator, "record_event", lambda *a, **k: None)
     monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
     monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)

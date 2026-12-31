@@ -30,6 +30,7 @@ const BY_CODE: Record<string, string> = {
   // Held at prep, before anything is generated, and released by itself once
   // that language's script is approved - nothing for the client to redo.
   SCRIPT_NOT_APPROVED: "The script for this language is awaiting approval.",
+  SPEECH_CHECK_FAILED: "The speech in the video was not clear enough and is being reviewed.",
   INTERNAL: "Processing failed unexpectedly.",
 };
 

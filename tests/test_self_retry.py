@@ -10,6 +10,7 @@ attempt and resumes when the balance does.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -162,7 +163,7 @@ class TestCreditsPause:
 @pytest.fixture
 def fake_db(monkeypatch, events):
     calls: dict[str, list] = {"released": [], "failed": [], "claimed": []}
-    monkeypatch.setattr(orchestrator, "load_context", lambda job_id: object())
+    monkeypatch.setattr(orchestrator, "load_context", lambda job_id: SimpleNamespace())
     monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
     monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)
     monkeypatch.setattr(orchestrator.db, "count_in_flight", lambda stage: 0)
@@ -418,7 +419,7 @@ class TestBreakerIsFedAtFirstPoll:
                "started_at": datetime.now(UTC)}
         monkeypatch.setattr(orchestrator.db, "fetch_all", lambda *a, **k: [row])
         monkeypatch.setattr(orchestrator.db, "mark_failed", lambda *a, **k: None)
-        monkeypatch.setattr(orchestrator, "load_context", lambda j: object())
+        monkeypatch.setattr(orchestrator, "load_context", lambda j: SimpleNamespace())
         monkeypatch.setattr(orchestrator, "record_event", lambda *a, **k: None)
         monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
         monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)
@@ -475,7 +476,7 @@ class TestReviewFixes:
                "stage": "video", "vendor_task_id": "t1", "attempts": 1,
                "started_at": datetime.now(UTC)}
         monkeypatch.setattr(orchestrator.db, "fetch_all", lambda *a, **k: [row])
-        monkeypatch.setattr(orchestrator, "load_context", lambda j: object())
+        monkeypatch.setattr(orchestrator, "load_context", lambda j: SimpleNamespace())
         monkeypatch.setattr(orchestrator, "record_event", lambda *a, **k: None)
         monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
         monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)
@@ -499,7 +500,7 @@ class TestReviewFixes:
                "started_at": datetime.now(UTC)}
         monkeypatch.setattr(orchestrator.db, "fetch_all", lambda *a, **k: [row])
         monkeypatch.setattr(orchestrator.db, "mark_failed", lambda rid, **k: failed.append(rid))
-        monkeypatch.setattr(orchestrator, "load_context", lambda j: object())
+        monkeypatch.setattr(orchestrator, "load_context", lambda j: SimpleNamespace())
         monkeypatch.setattr(orchestrator, "schedule_ready", lambda *a, **k: [])
         monkeypatch.setattr(orchestrator, "advance_job", lambda *a, **k: None)
         orchestrator.poll_once()

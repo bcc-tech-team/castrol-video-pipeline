@@ -738,9 +738,10 @@ artwork a video was built from, reference included.
 | | Main: `VIDEO_MODEL_ID` = `muse/video-2-0` | Backup: `VIDEO_BACKUP_MODEL_ID` = `kling/ai-avatar-standard` |
 |---|---|---|
 | Voice | makes it, from `prep.local_script` and the language's voice sample | lip-syncs the recording from stage A |
-| Length | told: the recording's, rounded up, 4-30s | follows the recording |
-| Render | 3-9 min | 8-20 min |
-| Prompt | `SPEAKING_PROMPT` | `AVATAR_PROMPT` |
+| Made as | two parts, the second continuing the first | one take |
+| Length | told: each part its share of the recording's, plus a second | follows the recording |
+| Render | 3-9 min a part | 8-20 min |
+| Prompt | `SPEAKING_PROMPT`, then `CONTINUE_PROMPT` | `AVATAR_PROMPT` |
 
 A job is on the backup when prep left it no local script, or when a video run at
 the main model's exact inputs ended in `VENDOR_REJECTED`, `VENDOR_UNAVAILABLE` or
@@ -751,6 +752,19 @@ same `finally` that recorded the failure. A refusal by the main model is retried
 once first (`orchestrator.second_look_delay`), the one exception to a rejection
 being terminal. A corrected spelling changes the inputs, so it gets the main
 model again.
+
+**The two parts are one `stage_runs` row** (`stages/speaking_video.py`). When a
+part is good, `poll` returns the submission of the next one, or of the same one
+again if its words were wrong; `mark_running` puts the new task id, the summed
+cost and `params.state` on the row and restarts the overdue clock. `run` reads
+that state, so a retry after a provider error starts at the part that is missing.
+Checking a part takes ~15s, so it runs on `SPEECH_CHECK_WORKERS` threads and the
+next poll collects it; a restart repeats the check, never the render.
+
+The `video_raw` asset is part 2's file, with the duration of both parts as
+rendered: that is what the provider billed for the takes that were kept, and what
+the panel bills. The joined picture exists only in the final video, because
+composite joins, burns the card and encodes in one pass.
 
 The rest of this section is about the backup model.
 
