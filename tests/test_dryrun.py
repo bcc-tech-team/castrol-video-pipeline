@@ -86,10 +86,11 @@ def test_mock_audio_is_as_long_as_the_real_voiceover() -> None:
     assert mock_audio_seconds("") >= 3
 
 
-def test_only_the_three_paid_stages_are_mocked() -> None:
+def test_only_the_paid_stages_are_mocked() -> None:
     """Everything free must run the REAL code - that is the rehearsal."""
     for stage, impl in MOCK_STAGES.items():
-        if stage in (AUDIO, IMAGE, VIDEO):
+        # Prep too, for the one paid call in it (spelling names in local script).
+        if stage in (PipelineStage.PREP, AUDIO, IMAGE, VIDEO):
             assert impl is not REAL_STAGES[stage]
             assert type(impl).__module__.endswith("mocks")
         else:

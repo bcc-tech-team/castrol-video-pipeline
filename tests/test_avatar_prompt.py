@@ -38,7 +38,7 @@ class TestPromptIsInTheHash:
         # _params() — the exact shape of the bug this file exists for.
         from castrol_pipeline.stages.real import VideoStage
 
-        params = VideoStage()._params()
+        params = VideoStage()._params("kling/ai-avatar-standard")
         assert params["prompt"] == AVATAR_PROMPT
 
 

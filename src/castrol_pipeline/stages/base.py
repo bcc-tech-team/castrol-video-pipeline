@@ -104,6 +104,10 @@ class JobContext:
     #: {"audio": {"output_key": ..., "sha256": ..., "duration_ms": ...}}
     upstream: dict[str, dict[str, Any]] = field(default_factory=dict)
 
+    #: `input_hash` of every video run that ended in a failure the backup model
+    #: exists for. VideoStage reads it to decide which model makes this job.
+    failed_video_inputs: frozenset[str] = frozenset()
+
     #: The raw export row, for the prep hash.
     raw: dict[str, Any] = field(default_factory=dict)
 

@@ -424,7 +424,11 @@ def step_audio(
 
 def step_video(image_url: str, audio_url: str, out: pathlib.Path) -> str:
     base = ENV.get("KIE_BASE_URL") or "https://api.kie.ai"
-    model = ENV.get("VIDEO_MODEL_ID") or "kling/ai-avatar-standard"
+    # The avatar model only: this script lip-syncs a recording, which the
+    # speaking model the pipeline now runs does badly (vendors.SPEAKING_PROMPT).
+    model = ENV.get("VIDEO_MODEL_ID") or ""
+    if not model.startswith("kling/"):
+        model = "kling/ai-avatar-standard"
     hdr = {"Authorization": f"Bearer {need('KIE_API_KEY')}",
            "Content-Type": "application/json"}
     with httpx.Client(timeout=120.0) as c:

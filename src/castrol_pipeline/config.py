@@ -20,6 +20,12 @@ class MissingConfig(RuntimeError):
     """A required setting was not present in the environment."""
 
 
+def speaks_script(model_id: str) -> bool:
+    """Whether this video model makes the voice itself, rather than following
+    a recording. `mock:` ids answer for the model they stand in for."""
+    return model_id.removeprefix("mock:").lower().startswith("muse/")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -106,7 +112,18 @@ class Settings(BaseSettings):
     tts_model_id: str = "sonic-3.6"
     tts_voice_id: str | None = None
     image_edit_model_id: str = "gpt-image-2"
-    video_model_id: str = "kling/ai-avatar-standard"
+    # The speaking model (2026-12-31, approved by the client): it makes the
+    # voice and the lips together from the script and a voice sample.
+    video_model_id: str = "muse/video-2-0"
+    # What makes the video when the speaking model refuses a job or keeps
+    # failing on it: the avatar model, over the recorded voice. Empty means no
+    # backup, and the job fails for a person instead.
+    video_backup_model_id: str = "kling/ai-avatar-standard"
+    # Which clip per language the voice is copied from (s3.voice_sample_key).
+    voice_sample_version: str = "v1"
+    # Spells names, workshops and places in local script, on the image
+    # provider's account (prep/spoken_forms.py).
+    text_model_id: str = "claude-sonnet-5-6"
     lipsync_repair_model_id: str | None = None
 
 
@@ -289,6 +306,15 @@ class Settings(BaseSettings):
     def effective_stage_mode(self) -> str:
         """USE_STUB_STAGES predates STAGE_MODE and still means stub."""
         return "stub" if self.use_stub_stages else self.stage_mode
+
+    @property
+    def video_speaks_script(self) -> bool:
+        """Whether the main video model speaks the script itself.
+
+        Derived from the model id for the same reason as `video_is_pro`: it
+        decides which request is sent, so nothing may disagree with it.
+        """
+        return speaks_script(self.video_model_id)
 
     @property
     def video_is_pro(self) -> bool:

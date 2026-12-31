@@ -39,9 +39,17 @@ from ..common import budget, db, hashing
 from ..common.errors import AssetMissing, StageErrorCode, StageFailure
 from ..common.events import record_event
 from ..common.logging import get_logger
-from ..common.s3 import cdn_url, delivery_key, get_storage, job_key
-from ..config import get_settings
-from ..prep.script import current_version, fill_script, get_language
+from ..common.s3 import cdn_url, delivery_key, get_storage, job_key, voice_sample_key
+from ..config import get_settings, speaks_script
+from ..prep import spoken_forms
+from ..prep.normalise import expand_for_speech
+from ..prep.script import (
+    Language,
+    current_version,
+    fill_local_script,
+    fill_script,
+    get_language,
+)
 from . import media, vendors
 from .base import (
     AssetKind,
@@ -148,7 +156,14 @@ def _card_fields(ctx: JobContext) -> dict[str, str]:
 
 
 class PrepStage:
-    """Fill the script, resolve the spoken locality. No I/O beyond the DB."""
+    """Fill the script, resolve the spoken locality.
+
+    Fills it twice when the video model speaks for itself: `spoken_text` for
+    the recorded voice, as always, and `local_script` for the video model, with
+    every word in the language's own script. The second needs the name, workshop
+    and place spelled that way, which is a small paid call the first time each
+    is seen (`prep/spoken_forms.py`).
+    """
 
     name = PipelineStage.PREP
     is_async = False
@@ -187,6 +202,7 @@ class PrepStage:
             locality=spoken_place,
             language=lang.code,
         )
+        local_script = self._local_script(ctx, lang)
         record_event(
             "prep.script_filled",
             job_id=ctx.job_id,
@@ -200,11 +216,32 @@ class PrepStage:
             meta={
                 "spoken_text": filled.spoken_text,
                 "display_text": filled.display_text,
+                "local_script": local_script,
                 "script_version": filled.version,
                 "spoken_place": spoken_place,
                 "language": lang.code,
                 "script_approved": lang.approved,
             }
+        )
+
+    def _local_script(self, ctx: JobContext, lang: Language) -> str | None:
+        """What the video model will say, or None when it is not to say anything."""
+        if not get_settings().video_speaks_script or lang.local is None:
+            return None
+        slots = self._spell(ctx, lang, {
+            "name": ctx.user_name,
+            "workshop": ctx.workshop_name,
+            "place": ctx.spoken_place,
+        })
+        return fill_local_script(lang.code, **slots)
+
+    def _spell(self, ctx: JobContext, lang: Language, slots: dict[str, str]) -> dict[str, str]:
+        # Abbreviations and PIN codes first, by the same rules the recorded
+        # voice follows, so both voices say an address the same way.
+        return spoken_forms.resolve(
+            lang,
+            {k: expand_for_speech(v, language=lang.code) for k, v in slots.items()},
+            job_id=ctx.job_id,
         )
 
     def poll(self, vendor_task_id: str, ctx: JobContext) -> StageResult | None:
@@ -415,13 +452,73 @@ def _image_size(path: Path) -> tuple[int, int]:
 
 
 class VideoStage:
-    """Video provider avatar lipsync. Async, 8-20 minutes, and 96% of the bill."""
+    """The video. Async, and nearly all of the bill. TWO ways to make one:
+
+      * the SPEAKING model (`video_model_id`, muse) makes the voice and the
+        lips together, from the local script and a sample of the voice
+      * the AVATAR model (kling) lip-syncs the recording from the audio stage
+
+    The second is also the backup for the first. When the speaking model has
+    refused a job, or used up its retries on it, `_model` answers with the
+    backup - so the input_hash moves, the failure stops holding (invariant 34)
+    and the job is rescheduled on the other model with nothing done by hand.
+    That is why the audio stage still runs on every job: its length is how long
+    a take to ask the speaking model for, and its recording is what the backup
+    needs.
+    """
 
     name = PipelineStage.VIDEO
     is_async = True
 
-    def _params(self) -> dict[str, Any]:
-        """Everything that changes the output, and therefore the input_hash.
+    @staticmethod
+    def _local_script(ctx: JobContext) -> str | None:
+        meta = ctx.upstream.get(str(PipelineStage.PREP), {}).get("meta") or {}
+        return meta.get("local_script") or None
+
+    def _model(self, ctx: JobContext) -> str:
+        """Which model makes this job's video."""
+        s = get_settings()
+        if not s.video_speaks_script or not s.video_backup_model_id:
+            return s.video_model_id
+        if self._local_script(ctx) is None:
+            # Nothing it may say: the language has no local script, or prep ran
+            # before the speaking model was switched on.
+            return s.video_backup_model_id
+        if self._hash(ctx, s.video_model_id) in ctx.failed_video_inputs:
+            return s.video_backup_model_id
+        return s.video_model_id
+
+    def _speaking_params(self, ctx: JobContext) -> dict[str, Any]:
+        script = self._local_script(ctx)
+        if script is None:
+            raise StageFailure(
+                "prep left no local script for the video model to speak, and "
+                "VIDEO_BACKUP_MODEL_ID is empty. Re-run prep on this job.",
+                code=StageErrorCode.ASSET_MISSING,
+            )
+        lang = get_language(ctx.language)
+        audio_ms = ctx.upstream[str(PipelineStage.AUDIO)].get("duration_ms") or 0
+        return {
+            "prompt": vendors.SPEAKING_PROMPT.format(language=lang.name, script=script),
+            "voice_sample": voice_sample_key(lang.code, get_settings().voice_sample_version),
+            "seconds": vendors.speaking_seconds(audio_ms / 1000),
+        }
+
+    def _params_for(self, ctx: JobContext, model_id: str) -> dict[str, Any]:
+        if speaks_script(model_id):
+            return self._speaking_params(ctx)
+        return self._params(model_id)
+
+    def _hash(self, ctx: JobContext, model_id: str) -> str:
+        return hashing.video_hash(
+            ctx.upstream_sha(PipelineStage.IMAGE),
+            ctx.upstream_sha(PipelineStage.AUDIO),
+            model_id,
+            self._params_for(ctx, model_id),
+        )
+
+    def _params(self, model_id: str) -> dict[str, Any]:
+        """The AVATAR model's inputs: all that changes its output, so its hash.
 
         The prompt goes in as TEXT, not as a version string. A version string
         is a thing you can forget to bump: edit the wording, leave the version,
@@ -431,29 +528,24 @@ class VideoStage:
 
         The cost of that is real and worth stating: editing AVATAR_PROMPT
         re-runs the video stage on every job that has not completed, at
-        $0.036 per output second on standard and $0.072 on pro. Completed jobs
-        are never rescheduled.
+        full price per output second. Completed jobs are never rescheduled.
         """
         return {
             # Redundant with model_id, which is hashed separately — kept so
             # `stage_runs.params` says what rate an attempt was billed at
             # without a lookup.
-            "pro": get_settings().video_is_pro,
+            "pro": "pro" in model_id.lower(),
             "prompt": vendors.AVATAR_PROMPT,
         }
 
     def input_hash(self, ctx: JobContext) -> str:
-        s = get_settings()
-        return hashing.video_hash(
-            ctx.upstream_sha(PipelineStage.IMAGE),
-            ctx.upstream_sha(PipelineStage.AUDIO),
-            s.video_model_id,
-            self._params(),
-        )
+        return self._hash(ctx, self._model(ctx))
 
     def run(self, ctx: JobContext) -> AsyncSubmission:
         s = get_settings()
         store = get_storage()
+        model_id = self._model(ctx)
+        speaks = speaks_script(model_id)
 
         duration_ms = ctx.upstream[str(PipelineStage.AUDIO)].get("duration_ms")
         if not duration_ms:
@@ -468,38 +560,55 @@ class VideoStage:
                 code=StageErrorCode.ASSET_MISSING,
             )
 
-        seconds = Decimal(str(duration_ms)) / 1000
+        params = self._params_for(ctx, model_id)
+        seconds = Decimal(params["seconds"] if speaks else str(duration_ms / 1000))
         billed = Decimal(math.ceil(seconds))
-        cost = budget.video_cost_usd(float(seconds), pro=s.video_is_pro)
+        cost = budget.video_cost_usd(float(seconds), model_id)
 
         image_url = store.presigned_get_url(ctx.upstream_key(PipelineStage.IMAGE))
-        audio_url = store.presigned_get_url(ctx.upstream_key(PipelineStage.AUDIO))
+        if speaks and not store.exists(params["voice_sample"]):
+            # A presigned URL to nothing is a valid URL, and the provider would
+            # be the one to find out - as a refusal that reads like the job's.
+            raise AssetMissing(
+                f"No voice sample at {params['voice_sample']}. Register one: "
+                f"castrol register-voice-sample --language {ctx.language} --file x.wav"
+            )
+        audio_url = store.presigned_get_url(
+            params["voice_sample"] if speaks else ctx.upstream_key(PipelineStage.AUDIO)
+        )
 
         with budget.vendor_call(
             budget.VENDOR_VIDEO, cost_usd=cost, seconds=billed
         ):
-            task_id = vendors.video_submit(
-                image_url,
-                audio_url,
-                model_id=s.video_model_id,
-                prompt=vendors.AVATAR_PROMPT,
-            )
+            if speaks:
+                task_id = vendors.speaking_submit(
+                    image_url,
+                    audio_url,
+                    model_id=model_id,
+                    prompt=params["prompt"],
+                    seconds=params["seconds"],
+                )
+            else:
+                task_id = vendors.video_submit(
+                    image_url, audio_url, model_id=model_id, prompt=params["prompt"]
+                )
 
         record_event(
             "video.submitted",
             job_id=ctx.job_id,
             stage=str(self.name),
             vendor_task_id=task_id,
-            model_id=s.video_model_id,
+            model_id=model_id,
+            backup=model_id != s.video_model_id,
             billed_seconds=float(billed),
             cost_usd=float(cost),
-            note="8-20 minutes",
+            note="3-9 minutes" if speaks else "8-20 minutes",
         )
         return AsyncSubmission(
             vendor=budget.VENDOR_VIDEO,
             vendor_task_id=task_id,
-            model_id=s.video_model_id,
-            params=self._params(),
+            model_id=model_id,
+            params=params,
             cost_usd=cost,
             billed_seconds=billed,
         )
@@ -539,7 +648,7 @@ class VideoStage:
             width=width,
             height=height,
             vendor=budget.VENDOR_VIDEO,
-            model_id=get_settings().video_model_id,
+            model_id=self._model(ctx),
         )
 
 
@@ -636,8 +745,9 @@ class ChecksStage:
 
         checks = [
             {
-                # The avatar model is driven by the audio, so a final video that
-                # is not the length of the audio means a truncated render.
+                # The avatar model follows the audio and the speaking model is
+                # asked for its length rounded up, so a final video that is not
+                # about as long as the audio means a truncated render.
                 "check_name": "duration_matches_audio",
                 "passed": audio_ms > 0 and drift_ms <= 1500,
                 "score": drift_ms / 1000 if audio_ms else None,

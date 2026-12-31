@@ -46,9 +46,10 @@ JOB_TABLES: tuple[str, ...] = (
 #: Kept, and why, so nobody "tidies" one into the list above:
 #:   plates         - the artwork, its history and the uniform references (inv. 31)
 #:   vendor_limits  - the daily caps from 0011/0012
+#:   spoken_forms   - spellings, some corrected by a person; about words, not jobs
 #:   auth.users     - the panel logins; not in `public`, never touched here
 #:   supabase_migrations.schema_migrations - the ledger apply_migration.py keeps
-KEPT_TABLES: tuple[str, ...] = ("plates", "vendor_limits")
+KEPT_TABLES: tuple[str, ...] = ("plates", "vendor_limits", "spoken_forms")
 
 
 class DryRunGuard(PipelineError):

@@ -1,5 +1,24 @@
 # Cost per video — Castrol MAGNATEC pipeline
 
+## Current rates (2026-12-31)
+
+Per output second, whole seconds, rounded up. Everything else per video is about
+$0.04: image $0.014, recorded voice ~$0.02, at most one spelling request $0.005.
+
+| Model | Credits/s | $/s | 22s (Bengali) | 25s (Telugu) | 29s (Hindi) |
+|---|---:|---:|---:|---:|---:|
+| Main, `muse/video-2-0` | 6 | 0.03 | $0.70 | $0.79 | **$0.91** |
+| Backup, `kling/ai-avatar-standard` | ~10 | 0.05 | $1.14 | $1.29 | **$1.49** |
+
+The main model's rate is published by the provider and matched 22 of 22 test
+charges. The backup's is measured from `creditsConsumed` on 2026-12-23; it was
+7.5 credits a second until November 2026. 200 credits per USD.
+
+**Everything below is history**, at the avatar model's old $0.036/s. Kept because
+Batch 1 was quoted and billed from it.
+
+---
+
 **Rates:** video $0.036/s (standard) · $0.072/s (Pro) · image $0.014 flat · TTS $0.00005/char
 **Assumptions:** ₹100 = $1 · 17.4 chars/sec of speech · the video provider
 ceils to whole seconds

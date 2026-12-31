@@ -165,10 +165,10 @@ everything local and free.
 
 | Stage | Implementation | Talks to | Costs |
 |---|---|---|---|
-| `prep` | `stages/real.py` → `PrepStage`, using `prep/script.py` | — | free |
+| `prep` | `stages/real.py` → `PrepStage`, using `prep/script.py`, `prep/spoken_forms.py` | image provider's account, for spellings not seen before | ≤$0.005 |
 | `audio` (A) | `stages/real.py` → `AudioStage`, via `stages/vendors.py:voice_tts` | voice provider | $0.00005/char |
 | `image` (B) | `stages/real.py` → `ImageStage`, via `vendors.py:image_submit/_poll` | image provider | $0.014 |
-| `video` (C) | `stages/real.py` → `VideoStage`, via `vendors.py:video_submit/_poll` | video provider | $0.036/s |
+| `video` (C) | `stages/real.py` → `VideoStage`, via `vendors.py:speaking_submit` (backup `video_submit`) and `video_poll` | video provider | $0.03/s, backup $0.05/s |
 | `composite` (D) | `stages/real.py` → `CompositeStage`, using `stages/media.py` | — | free |
 | `checks` | `stages/real.py` → `ChecksStage` | — | free |
 | `publish` | `stages/real.py` → `PublishStage`, using `common/s3.py` | S3 + CDN | free |
@@ -291,7 +291,7 @@ only redoes the stages whose inputs actually moved.
 | prep | canonical(`submissions.raw`) + `SCRIPT_VERSION` + normalise rules version |
 | audio | script text + `TTS_VOICE_ID` + `TTS_MODEL_ID` |
 | image | plate sha256 + source photo sha256 + uniform-ref sha256 (`""` if none) + prompt version + `IMAGE_EDIT_MODEL_ID` |
-| video | image_edit sha256 + audio sha256 + `VIDEO_MODEL_ID` + params |
+| video | image_edit sha256 + audio sha256 + the model id this job is on + params (prompt text; for the speaking model also the voice sample key and the length) |
 | composite | video-in sha256 + canonical(card payload) + card template version |
 | publish | video_final sha256 |
 | deliver | cdn_url + `phone_e164` |
@@ -732,6 +732,28 @@ invariant 31 covers it: `jobs.plate_id` stays the one honest record of the
 artwork a video was built from, reference included.
 
 ### C — video
+
+**Two models, one stage** (2026-12-31). `VideoStage._model` picks per job:
+
+| | Main: `VIDEO_MODEL_ID` = `muse/video-2-0` | Backup: `VIDEO_BACKUP_MODEL_ID` = `kling/ai-avatar-standard` |
+|---|---|---|
+| Voice | makes it, from `prep.local_script` and the language's voice sample | lip-syncs the recording from stage A |
+| Length | told: the recording's, rounded up, 4-30s | follows the recording |
+| Render | 3-9 min | 8-20 min |
+| Prompt | `SPEAKING_PROMPT` | `AVATAR_PROMPT` |
+
+A job is on the backup when prep left it no local script, or when a video run at
+the main model's exact inputs ended in `VENDOR_REJECTED`, `VENDOR_UNAVAILABLE` or
+`VENDOR_TIMEOUT` (`JobContext.failed_video_inputs`). Nothing is stored about the
+switch: it is derived from `stage_runs` every time, so the `input_hash` changes,
+the old failure stops holding, and `schedule_ready` enqueues the backup in the
+same `finally` that recorded the failure. A refusal by the main model is retried
+once first (`orchestrator.second_look_delay`), the one exception to a rejection
+being terminal. A corrected spelling changes the inputs, so it gets the main
+model again.
+
+The rest of this section is about the backup model.
+
 The `prompt` field is REQUIRED on the video provider (max 5000 chars) and is
 not decorative:
 it steers expression, head movement and hand gesture. `AVATAR_PROMPT` in

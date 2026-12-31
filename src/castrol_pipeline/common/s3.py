@@ -85,6 +85,15 @@ def job_key(job_id: str, filename: str) -> str:
     return f"{_prefix()}jobs/{job_id}/{filename}"
 
 
+def voice_sample_key(language: str, version: str) -> str:
+    """The clip the video model copies the voice from, one per language.
+
+    Versioned rather than overwritten: the version is in the video input_hash,
+    so a new sample regenerates open jobs instead of silently changing them.
+    """
+    return f"{_prefix()}voice-samples/{language}_{version}.wav"
+
+
 def delivery_key() -> str:
     """A fresh UUID prefix, deliberately not job_id.
 

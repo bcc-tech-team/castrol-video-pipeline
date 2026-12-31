@@ -3,6 +3,8 @@
     doctor      config + database reachable
     seed-job    create one job by hand from local files   -> seed.py
     register-plate  activate plate artwork + uniform ref  -> seed.py
+    register-voice-sample  the clip a language's voice is copied from
+    spoken-form     how a name/workshop/place is spelled for the voice
     intake      pull an export window                     -> intake/runner.py
     cycle       pull + work everything, unattended        -> cycle.py
     schedule    enqueue ready stages                      -> orchestrator.py
@@ -240,6 +242,74 @@ def seed_job_cmd(
         language=language,
     )
     typer.echo(json.dumps(out, indent=2))
+
+
+@app.command("register-voice-sample")
+def register_voice_sample_cmd(
+    language: Annotated[str, typer.Option(help="Language code or name, e.g. te")],
+    file: Annotated[str, typer.Option(help="10-12s WAV of the voice alone, no music")],
+) -> None:
+    """Upload the clip the video model copies one language's voice from.
+
+    Cut it from a recording that SAYS THE PRODUCT NAME: that, with the word
+    split by dashes, is what fixed Hindi "Synthetic". It must not contain a
+    mechanic's name. Refuses to overwrite - set a new VOICE_SAMPLE_VERSION
+    instead, which regenerates open jobs. Costs nothing and runs nothing.
+    """
+    _boot()
+    from pathlib import Path
+
+    from .common.s3 import get_storage, voice_sample_key
+    from .prep.script import resolve_language
+    from .stages.media import probe_duration_seconds
+
+    path = Path(file)
+    data = path.read_bytes()
+    if not (data[:4] == b"RIFF" and data[8:12] == b"WAVE"):
+        raise typer.BadParameter("not a WAV file")
+    seconds = probe_duration_seconds(path)
+    if not 8 <= seconds <= 15:
+        raise typer.BadParameter(f"{seconds:.1f}s long; 10-12s matches the voice best")
+    key = voice_sample_key(resolve_language(language), get_settings().voice_sample_version)
+    store = get_storage()
+    if store.exists(key):
+        raise typer.BadParameter(f"{key} exists; bump VOICE_SAMPLE_VERSION to replace it")
+    store.put(key, data, content_type="audio/wav")
+    typer.echo(json.dumps({"key": key, "seconds": round(seconds, 2)}))
+
+
+@app.command("spoken-form")
+def spoken_form_cmd(
+    language: Annotated[str, typer.Option(help="Language code or name, e.g. te")],
+    kind: Annotated[str, typer.Option(help="name | workshop | place")],
+    text: Annotated[str, typer.Option(help="The English text, as in the export")],
+    say: Annotated[
+        str | None, typer.Option(help="The local-script spelling to use from now on")
+    ] = None,
+) -> None:
+    """Show, or correct, how the voice is told to say something.
+
+    A word that is swallowed or garbled is fixed by splitting it into syllables
+    with dashes. Later videos pick the correction up by themselves; to remake a
+    finished one, `castrol redo <ref> --stage prep` (SPENDS on the next work).
+    """
+    _boot()
+    from .prep import spoken_forms
+    from .prep.normalise import expand_for_speech
+    from .prep.script import get_language, resolve_language
+
+    lang = get_language(resolve_language(language))
+    if kind not in spoken_forms.KINDS:
+        raise typer.BadParameter(f"--kind is one of {', '.join(spoken_forms.KINDS)}")
+    # Stored under what prep looks up, which is the text after expansion.
+    source = expand_for_speech(text, language=lang.code)
+    if say is not None:
+        if lang.local is None or not spoken_forms.is_local(say, lang.local, source):
+            raise typer.BadParameter(f"--say must be written entirely in {lang.name} script")
+        spoken_forms.save(lang.code, kind, source, say, person=True)
+    found = spoken_forms.known(lang.code, {kind: source})
+    typer.echo(json.dumps({"language": lang.code, "kind": kind, "text": source,
+                           "spoken": found.get(kind)}, ensure_ascii=False))
 
 
 @app.command("register-plate")
@@ -856,7 +926,19 @@ def doctor() -> None:
         "s3_prefix": settings.s3_prefix,
         "delivery_enabled": settings.delivery_enabled,
         "script_version": settings.script_version,
+        "video_model": settings.video_model_id,
+        "video_backup_model": settings.video_backup_model_id or None,
     }
+    if settings.video_speaks_script:
+        from .common.s3 import get_storage, voice_sample_key
+        from .prep.script import LANGUAGES
+
+        store = get_storage()
+        out["voice_samples_missing"] = [
+            lang.code for lang in LANGUAGES
+            if lang.local
+            and not store.exists(voice_sample_key(lang.code, settings.voice_sample_version))
+        ]
 
     try:
         from .common import db
