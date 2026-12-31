@@ -251,9 +251,8 @@ def register_voice_sample_cmd(
 ) -> None:
     """Upload the clip the video model copies one language's voice from.
 
-    Cut it from a recording that SAYS THE PRODUCT NAME: that, with the word
-    split by dashes, is what fixed Hindi "Synthetic". It must not contain a
-    mechanic's name. Refuses to overwrite - set a new VOICE_SAMPLE_VERSION
+    It must not contain the product line, which is the line the model stumbles
+    on, or a mechanic's name. Refuses to overwrite - set a new VOICE_SAMPLE_VERSION
     instead, which regenerates open jobs. Costs nothing and runs nothing.
     """
     _boot()
@@ -289,8 +288,7 @@ def spoken_form_cmd(
 ) -> None:
     """Show, or correct, how the voice is told to say something.
 
-    A word that is swallowed or garbled is fixed by splitting it into syllables
-    with dashes. Later videos pick the correction up by themselves; to remake a
+    Later videos pick the correction up by themselves; to remake a
     finished one, `castrol redo <ref> --stage prep` (SPENDS on the next work).
     """
     _boot()

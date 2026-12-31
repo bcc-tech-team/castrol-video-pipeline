@@ -468,7 +468,7 @@ card prints.
 | Uniform / background mapping | Mapped in `prep/plates.py` against the client's own combination map (2026-09-09). Uniform ids are `u1_tshirt` / `u2_uniform`. |
 | Repair pass | Dropped (`0003`). Quality is solved in the main flow; if stage C output is unacceptable the fix is its inputs. |
 | TTS provider | The voice provider, direct API — the one exception to "the two gateways only". Voice created by hand in the dashboard, referenced by id; no cloning call ships. |
-| Video model | **`muse/video-2-0`, client-approved in all seven languages, 2026-12-31.** It speaks the script itself. `kling/ai-avatar-standard` is the backup for jobs it refuses or keeps failing on. No automatic speech check, by the owner's choice. |
+| Video model | **`muse/video-2-0`, client-approved in all seven languages, 2026-12-31.** It speaks the script itself. `kling/ai-avatar-standard` is the backup for jobs it refuses or keeps failing on. In two parts, each speech-checked; one that stays wrong is held (2026-12-31, after the first 10 of Batch 5 garbled the Hindi product line in one take). |
 | Avatar model tier | **Standard, always — decided 2026-10-06, final.** `kling/ai-avatar-standard`, 720x1280. Pro was declined 2026-09-10, reinstated 2026-09-12 and ruled out for good before Batch 1. `VIDEO_MODEL_ID` is still the only switch; not using it is a decision, not a missing capability. |
 | Run cadence | Twice daily, 00:00 and 12:00 IST, `castrol cycle` under a systemd timer on EC2. |
 | Failed vendor calls | Refunded by the vendor, always. `job_costs` counts what was billed (`0013`); the daily caps still count failed attempts. |

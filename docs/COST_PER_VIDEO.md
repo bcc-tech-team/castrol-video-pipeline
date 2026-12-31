@@ -14,6 +14,10 @@ The main model's rate is published by the provider and matched 22 of 22 test
 charges. The backup's is measured from `creditsConsumed` on 2026-12-23; it was
 7.5 credits a second until November 2026. 200 credits per USD.
 
+The main model now speaks in two parts, each with a second to spare, so a Hindi
+video is ~30s ($0.90) plus about $0.02 for the speech check. A part that has to be
+made again adds ~$0.45. The client is billed for the kept takes only.
+
 **Everything below is history**, at the avatar model's old $0.036/s. Kept because
 Batch 1 was quoted and billed from it.
 

@@ -558,7 +558,7 @@ speaking model, in this order:
 1. Migration `0018` applied (from a workstation, `scripts/apply_migration.py`).
    Done 2026-12-31.
 2. Seven voice samples registered (`castrol register-voice-sample`). Done
-   2026-12-31, as `voice-samples/<language>_v1.wav`.
+   2026-12-31, as `voice-samples/<language>_v2.wav`.
 3. The merged image on the box.
 4. `VIDEO_MODEL_ID=muse/video-2-0` in the `.env`, and `VIDEO_BACKUP_MODEL_ID`
    either unset or `kling/ai-avatar-standard`.

@@ -49,8 +49,9 @@ from ..prep.script import (
     fill_local_script,
     fill_script,
     get_language,
+    split_script,
 )
-from . import media, vendors
+from . import join, media, vendors
 from .base import (
     AssetKind,
     AsyncSubmission,
@@ -58,6 +59,7 @@ from .base import (
     PipelineStage,
     StageResult,
 )
+from .speaking_video import SpeakingVideo
 
 log = get_logger(__name__)
 
@@ -455,7 +457,9 @@ class VideoStage:
     """The video. Async, and nearly all of the bill. TWO ways to make one:
 
       * the SPEAKING model (`video_model_id`, muse) makes the voice and the
-        lips together, from the local script and a sample of the voice
+        lips together, from the local script and a sample of the voice. In TWO
+        parts, the second continuing the first: in one 29s take it garbles,
+        skips and repeats words. `speaking_video.py` holds that half
       * the AVATAR model (kling) lip-syncs the recording from the audio stage
 
     The second is also the backup for the first. When the speaking model has
@@ -469,6 +473,7 @@ class VideoStage:
 
     name = PipelineStage.VIDEO
     is_async = True
+    speaking = SpeakingVideo()
 
     @staticmethod
     def _local_script(ctx: JobContext) -> str | None:
@@ -497,11 +502,17 @@ class VideoStage:
                 code=StageErrorCode.ASSET_MISSING,
             )
         lang = get_language(ctx.language)
+        parts = split_script(lang.code, script)
         audio_ms = ctx.upstream[str(PipelineStage.AUDIO)].get("duration_ms") or 0
+        prompts = (vendors.SPEAKING_PROMPT, vendors.CONTINUE_PROMPT)
         return {
-            "prompt": vendors.SPEAKING_PROMPT.format(language=lang.name, script=script),
             "voice_sample": voice_sample_key(lang.code, get_settings().voice_sample_version),
-            "seconds": vendors.speaking_seconds(audio_ms / 1000),
+            "parts": [
+                {"prompt": p.format(language=lang.name, script=words), "script": words,
+                 "seconds": n}
+                for p, words, n in zip(
+                    prompts, parts, vendors.speaking_seconds(audio_ms / 1000, parts), strict=True)
+            ],
         }
 
     def _params_for(self, ctx: JobContext, model_id: str) -> dict[str, Any]:
@@ -545,7 +556,6 @@ class VideoStage:
         s = get_settings()
         store = get_storage()
         model_id = self._model(ctx)
-        speaks = speaks_script(model_id)
 
         duration_ms = ctx.upstream[str(PipelineStage.AUDIO)].get("duration_ms")
         if not duration_ms:
@@ -561,37 +571,21 @@ class VideoStage:
             )
 
         params = self._params_for(ctx, model_id)
-        seconds = Decimal(params["seconds"] if speaks else str(duration_ms / 1000))
+        if speaks_script(model_id):
+            return self.speaking.submit(ctx, model_id, params, dict(ctx.run_state))
+
+        seconds = Decimal(str(duration_ms)) / 1000
         billed = Decimal(math.ceil(seconds))
         cost = budget.video_cost_usd(float(seconds), model_id)
-
         image_url = store.presigned_get_url(ctx.upstream_key(PipelineStage.IMAGE))
-        if speaks and not store.exists(params["voice_sample"]):
-            # A presigned URL to nothing is a valid URL, and the provider would
-            # be the one to find out - as a refusal that reads like the job's.
-            raise AssetMissing(
-                f"No voice sample at {params['voice_sample']}. Register one: "
-                f"castrol register-voice-sample --language {ctx.language} --file x.wav"
-            )
-        audio_url = store.presigned_get_url(
-            params["voice_sample"] if speaks else ctx.upstream_key(PipelineStage.AUDIO)
-        )
+        audio_url = store.presigned_get_url(ctx.upstream_key(PipelineStage.AUDIO))
 
         with budget.vendor_call(
             budget.VENDOR_VIDEO, cost_usd=cost, seconds=billed
         ):
-            if speaks:
-                task_id = vendors.speaking_submit(
-                    image_url,
-                    audio_url,
-                    model_id=model_id,
-                    prompt=params["prompt"],
-                    seconds=params["seconds"],
-                )
-            else:
-                task_id = vendors.video_submit(
-                    image_url, audio_url, model_id=model_id, prompt=params["prompt"]
-                )
+            task_id = vendors.video_submit(
+                image_url, audio_url, model_id=model_id, prompt=params["prompt"]
+            )
 
         record_event(
             "video.submitted",
@@ -602,7 +596,7 @@ class VideoStage:
             backup=model_id != s.video_model_id,
             billed_seconds=float(billed),
             cost_usd=float(cost),
-            note="3-9 minutes" if speaks else "8-20 minutes",
+            note="8-20 minutes",
         )
         return AsyncSubmission(
             vendor=budget.VENDOR_VIDEO,
@@ -617,7 +611,14 @@ class VideoStage:
         """The account balance in USD - one paced request, made by the caller."""
         return vendors.video_balance_usd()
 
-    def poll(self, vendor_task_id: str, ctx: JobContext) -> StageResult | None:
+    def poll(
+        self, vendor_task_id: str, ctx: JobContext
+    ) -> StageResult | AsyncSubmission | None:
+        model_id = self._model(ctx)
+        if speaks_script(model_id):
+            return self.speaking.poll(
+                vendor_task_id, ctx, model_id, self._params_for(ctx, model_id))
+
         url = vendors.video_poll(vendor_task_id)
         if url is None:
             return None
@@ -648,7 +649,7 @@ class VideoStage:
             width=width,
             height=height,
             vendor=budget.VENDOR_VIDEO,
-            model_id=self._model(ctx),
+            model_id=model_id,
         )
 
 
@@ -679,12 +680,25 @@ class CompositeStage:
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            source = store.download(
-                ctx.upstream_key(PipelineStage.VIDEO), work / "video_raw.mp4"
-            )
-            width, height = media.probe_dimensions(source)
-            card = media.render_card(fields, width, height, work / "card.png")
-            final = media.composite(source, card, work / "final.mp4")
+            parts = (ctx.upstream[str(PipelineStage.VIDEO)].get("meta") or {}).get("parts")
+            if parts:
+                one, two = (store.download(str(p["key"]), work / f"part{i}.mp4")
+                            for i, p in enumerate(parts, 1))
+                width, height = media.probe_dimensions(one)
+                card = media.render_card(fields, width, height, work / "card.png")
+                keep = round(float(parts[1]["keep_s"]) * media.SPEAKING_FPS)
+                final = media.composite_parts(
+                    join.joined(one, two, part2_frames=keep), one, two, card,
+                    work / "final.mp4", size=(width, height),
+                    part2_seconds=keep / media.SPEAKING_FPS,
+                )
+            else:
+                source = store.download(
+                    ctx.upstream_key(PipelineStage.VIDEO), work / "video_raw.mp4"
+                )
+                width, height = media.probe_dimensions(source)
+                card = media.render_card(fields, width, height, work / "card.png")
+                final = media.composite(source, card, work / "final.mp4")
             duration = media.probe_duration_seconds(final)
 
             card_stored = store.put_file(
@@ -740,14 +754,18 @@ class ChecksStage:
     def run(self, ctx: JobContext) -> StageResult:
         final = ctx.upstream[str(PipelineStage.COMPOSITE)]
         audio_ms = ctx.upstream[str(PipelineStage.AUDIO)].get("duration_ms") or 0
+        parts = (ctx.upstream[str(PipelineStage.VIDEO)].get("meta") or {}).get("parts")
+        if parts:
+            # A spoken video keeps its own pace, so it is held to its two parts:
+            # shorter than they are means the join lost something.
+            audio_ms = round(sum(float(p["keep_s"]) for p in parts) * 1000)
         final_ms = final.get("duration_ms") or 0
         drift_ms = abs(final_ms - audio_ms)
 
         checks = [
             {
-                # The avatar model follows the audio and the speaking model is
-                # asked for its length rounded up, so a final video that is not
-                # about as long as the audio means a truncated render.
+                # The avatar model is driven by the audio, so a final video that
+                # is not the length of the audio means a truncated render.
                 "check_name": "duration_matches_audio",
                 "passed": audio_ms > 0 and drift_ms <= 1500,
                 "score": drift_ms / 1000 if audio_ms else None,

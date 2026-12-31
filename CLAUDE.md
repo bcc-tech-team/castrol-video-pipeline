@@ -133,8 +133,7 @@ uv run castrol register-voice-sample --language te --file voice_te.wav
 
 How the voice is told to say a name, workshop or place - show it, or correct it
 with `--say`. Later videos use the correction; `redo <ref> --stage prep` remakes
-a finished one. **Fix a swallowed word by splitting it into syllables with
-dashes** (invariant 36). → [`prep/spoken_forms.py`](src/castrol_pipeline/prep/spoken_forms.py)
+a finished one. → [`prep/spoken_forms.py`](src/castrol_pipeline/prep/spoken_forms.py)
 
 ```bash
 uv run castrol spoken-form --language hi --kind workshop --text "Sharma Auto Garage" --say "शर्मा ऑटो गैराज"
@@ -849,6 +848,9 @@ rules, not application code.
 | **The language registry** — one entry per spoken language | [`prep/script.py:LANGUAGES`](src/castrol_pipeline/prep/script.py) |
 | Phone, address, numerals for speech | [`prep/normalise.py`](src/castrol_pipeline/prep/normalise.py) |
 | Names, workshops, places in local script | [`prep/spoken_forms.py`](src/castrol_pipeline/prep/spoken_forms.py) |
+| A spoken video: two parts, takes, holding | [`stages/speaking_video.py`](src/castrol_pipeline/stages/speaking_video.py) |
+| Did it say the script | [`stages/speech_check.py`](src/castrol_pipeline/stages/speech_check.py) |
+| Hiding the join | [`stages/join.py`](src/castrol_pipeline/stages/join.py) |
 | Which model makes a job's video, and the backup | [`stages/real.py:VideoStage._model`](src/castrol_pipeline/stages/real.py) |
 | `outfit` + `background` → plate | [`prep/plates.py`](src/castrol_pipeline/prep/plates.py) |
 | Plate + uniform reference registration | [`seed.py:register_plate`](src/castrol_pipeline/seed.py) |
@@ -1437,16 +1439,32 @@ to lip-sync.**
 *`stages/real.py:VideoStage`, `stages/vendors.py:SPEAKING_PROMPT`, `prep/script.py:LocalScript`, pinned by [`tests/test_speaking_video.py`](tests/test_speaking_video.py)*
 `muse/video-2-0` replaced the avatar model on 2026-12-31 (client-approved in all
 seven languages) because the avatar rate rose ~30%. It makes the voice and the
-lips together, from the script and a 10-12s sample of the voice. Handed the
+lips together, from the script and a 10-12s sample of the voice (which must not itself say the product line). Handed the
 finished recording instead, its lips drift against it WITHIN one video — half a
 second out at the start of a take and a twentieth at the end — so no fixed delay
 fixes it, and one in ten came back with speech that was not ours at all.
 
-- **Every word is in local script**, the brand included, and "8" is a word. A
-  word it swallows is split by syllable with dashes: Hindi "Synthetic" came out
-  as "sintik" in Latin and as सिंथेटिक, and right as सिन-थे-टिक.
+- **It speaks in TWO parts of ~15s, never one take.** In one 29s take it garbled,
+  skipped or repeated words of the Hindi product line in 11 of 12 videos on
+  2026-12-31, whatever the voice sample or spelling; in two, every part said it.
+  The script is cut at `LocalScript.part2`, right before that line, and part 2
+  continues part 1 (`previous_video`). A 5s clip proves nothing here: it hid this.
+- **Every part is transcribed and checked** (`stages/speech_check.py`) before it is
+  used. A wrong one is made again on its own, `SPEECH_MAX_TAKES` in all, then the
+  job fails as `SPEECH_CHECK_FAILED`: held for a person, not sent, not handed to
+  the backup. Fix with `castrol spoken-form` if a name is the trouble, then
+  `castrol run <ref> --retry`. The owner first declined this check and reversed
+  it the same day.
+- **The join is hidden, not cross-faded** (`stages/join.py`): the continuation
+  comes back 1.2% narrower and the man a few pixels off. It is done in composite,
+  in the card's encode. Hands that jump (over 45 px) make part 2 again.
+- **Everything is in local script except the brand**, which is in Latin letters.
+  "8" is a word.
 - **Names are spelled by a text model, once**, and kept in `spoken_forms`
   (0018). A person's correction (`castrol spoken-form`) always wins.
+- **A number is said in the language of the video** (owner, 2026-12-31), as the
+  recorded voice was built to: Hindi "Sector 10" is सेक्टर दस, not टेन. "A1" in
+  a business name stays "A One".
 - **The recorded voice still runs on every job** (~$0.02). Its length is how long
   a take to ask for, and it is what the backup lip-syncs.
 - **The backup is `VIDEO_BACKUP_MODEL_ID`, the avatar model.** A refusal gets one
@@ -1455,8 +1473,9 @@ fixes it, and one in ten came back with speech that was not ours at all.
   answers with the backup, so the `input_hash` moves and invariant 34 releases
   the job by itself. `video.submitted` carries `backup=true`. Famous names are
   what it refuses, and a mechanic can share one: that is why this exists.
-- **Nothing checks what it said.** An automatic speech check was offered and
-  declined on 2026-12-31. A wrong word is found by someone watching.
+- **One run is several vendor tasks.** `poll` may return another
+  `AsyncSubmission`; its `state` stays on the row, so an error at part 2 keeps
+  part 1. Takes the provider finished stay charged when the run fails.
 
 ---
 
